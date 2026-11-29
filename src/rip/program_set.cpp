@@ -202,7 +202,7 @@ constexpr GameStateEntry kIrboStates[] = {{"SEQ_BGM_PALPARK_BOX", "", kIrboBoxCa
                                           {"SEQ_BGM_PALPARK_GAME", "", kIrboGameCalls},
                                           {"SEQ_BGM_PALPARK_GAME", "_HURRY", kIrboHurryCalls}};
 constexpr GamePatch kIrboPatches[] = {{.address = 0x02013C40, .expected = 0xEBFFF43E, .value = 0xE1A00000}};
-constexpr GameWord kIrboWords[] = {
+constexpr ntr::GameWord kIrboWords[] = {
     {0x02010D40, 0xE92D4038}, // the music start: stmfd sp!, {r3, r4, r5, lr}
     {0x02010AB8, 0xE92D4010}, // the sound's start-up: stmfd sp!, {r4, lr}
     {0x020231EC, 0xE92D4038}, // the start of a heap: stmfd sp!, {r3, r4, r5, lr}
@@ -266,7 +266,7 @@ constexpr GameStateEntry kIreoStates[] = {{"SEQ_BGM_PALPARK_BOX", "", kIreoBoxCa
                                           {"SEQ_BGM_PALPARK_GAME", "", kIreoGameCalls},
                                           {"SEQ_BGM_PALPARK_GAME", "_HURRY", kIreoHurryCalls}};
 constexpr GamePatch kIreoPatches[] = {{.address = 0x0200FFEC, .expected = 0xEBFFF23F, .value = 0xE1A00000}};
-constexpr GameWord kIreoWords[] = {
+constexpr ntr::GameWord kIreoWords[] = {
     {0x0200C8F0, 0xE92D4038}, // the music start: stmfd sp!, {r3, r4, r5, lr}
     {0x0200C668, 0xE92D4010}, // the sound's start-up: stmfd sp!, {r4, lr}
     {0x0201FB88, 0x1C05B538}, // the start of a heap: push {r3, r4, r5, lr}, adds r5, r0, #0

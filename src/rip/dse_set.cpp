@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <exception>
+#include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -279,6 +280,23 @@ constexpr uint32_t kLayton2Overlays[] = {2};
 // characters' voices. The events' and the movies' streams are voices and the movies' sound.
 constexpr uint32_t kLayton2StreamStack[] = {0x3F800000, 0, 0};
 
+// The short pieces of Layton 2 that are sound effects. The name at 0x20 of each stream's header and the scripts that
+// start it (opcode 0x5D of the event scripts, data_lt2/event/ev_dNN.plz) show it:
+// - ST_020, "ST_020_NEW_SE2": the chapter card plays it (overlay 2's 0x0207944C, beside chapter/%s/chapter%i.bgx).
+// - ST_032, "こうもり2" (a bat): e16_230 starts it at the castle between the line "A REAL vampire?" and the next one,
+//   after a wait of 30 frames and before a wait of 83.
+// - ST_042, "SI_327_BUKIMI_C" (eerie): the number of an effect of the SI player, whose sounds are the DSE effects
+//   data_lt2/sound/SI_NNN.SED. There is no SI_327.SED. e14_010 and e17_240 start it as their scenes open, and e13_050
+//   after three lines, as the picture ebg_35 appears.
+// - ST_023 ("ST_023B", 1.00 s): the journal's info screen starts it with the stamp's sprite event/hukmaru_hanko.spr
+//   (overlay 20's 0x020F4EE0 and 0x020F5240). A listen to the stream found it an effect.
+// - ST_041 (2.92 s): its two channels are byte for byte the same, where every short piece of music has two that differ.
+//   e16_220, e17_040, e17_055, e17_110 and e25_040 start it at a revelation. A listen to the stream found it an
+//   effect.
+// The other short pieces are named ST_NNN, with suffixes such as ST_031_MEST. The scripts and the code of the logo, the
+// event screen, the puzzles and the menus start them.
+constexpr DseNumberRange kLayton2Effects[] = {{20, 20}, {23, 23}, {32, 32}, {41, 42}};
+
 constexpr DseStreamKind kLayton2Streams[] = {
     {.format = "data_lt2/stream/bgm/BG_%03u.SAD",
      .calls = {{{.routine = 0x0207FA54,
@@ -290,7 +308,8 @@ constexpr DseStreamKind kLayton2Streams[] = {
      .calls = {{{.routine = 0x0207FA54,
                  .arguments = {0x02088A9C, 0, kDseSongNumber, 0xFFFFFFFF},
                  .literals = 0b1000,
-                 .stack = kLayton2StreamStack}}}},
+                 .stack = kLayton2StreamStack}}},
+     .effects = kLayton2Effects},
 };
 
 constexpr DseCode kLayton2 = {
@@ -329,7 +348,9 @@ constexpr uint32_t kLayton3Overlays[] = {0, 1, 6, 11};
 // kind and a number for each piece) starts a piece of kind 1 with it and one of kind 0 with the song's start.
 // 0x020D0670 loads str/nrm/NNN.SAD, or from 110 to 150 the language's str/nrm/?/NNN.SAD, the characters' voices: the
 // others are short pieces of music. The movies' and the events' streams (0x020D06EC, 0x020D0744) are their sound and
-// the voices.
+// the voices. No short piece is a sound effect. Apart from 417 ("車_ゴール", the car's goal) and 419 ("419B"), each
+// header names its stream by its number. The scripts start them through their function 4852 in the scenes of events,
+// the logo, the menus of the vehicles and the results of the puzzles and the minigames.
 constexpr uint32_t kLayton3StreamPlay = 0x02060364;
 
 constexpr DseStreamKind kLayton3Streams[] = {
@@ -387,6 +408,29 @@ constexpr uint32_t kLayton4Overlays[] = {0, 8};
 // str/jng/@/%03d.SAD, 1 str/bgm/%03d.SAD, 2 the movies' str/mov/@/, 3 the events' str/evt/@/. The music is kind 1. The
 // language's jng are the characters' voices, and the others short pieces.
 constexpr uint32_t kLayton4StreamWords[] = {0xFFFFFFFF, 0xFFFFFFFF};
+
+// The short pieces of Layton 4 that are sound effects. The scripts of the archive lt4_main_en.fa start a short piece
+// through their function 4956 and an effect of DSE's SI player through function 4925.
+// - 272, "272ドア蹴破る" (a door kicked open) in the header's name at 0x20: evt/17/17_170150 starts it as Emmy kicks
+//   open the trapdoor.
+// - 260 to 288: the events start these short clips at sounds of their scenes, and a listen to each found it an
+//   effect. 260 (1.51 s): 17_170030 at the stone bridge, after the boatman's first line. 263 (0.51 s): 17_170060
+//   in the London street, after the first line. 266 (0.75 s): 17_170150, after "The professor said around here
+//   somewhere...". 269: 17_170150 starts it twice, and Emmy answers the first with "What was that?!". 280 (3.29 s):
+//   06_060020, as the scene in front of the university opens. 282 (0.68 s, two channels byte for byte the same):
+//   07_070190 and 07_070210 at the library and 10_100290 at the second dam. 283 (1.48 s): 03_030100, with the picture
+//   of the cat. 284 (1.68 s): 03_030180 in the clairvoyant's house, before the SI effect 510. 285 (1.85 s): 18_180049,
+//   after a fade, with the picture i5242. 287 (0.77 s): Grosky's entrances (07_070200, 07_070380). 288 (1.20 s):
+//   Grosky's exits, after "GROSKY OUT!" in 06_060260, and in 07_070200, 07_070380 and 17_170060.
+// - 286: one channel, as each of 500 to 533 and the voices have. Every piece of music and every other short piece has
+//   two. evt/01/01_010096 starts it as the scene at the twin suspension bridge opens.
+// - 500 to 533: one channel each. They share their numbers with the SI effects snd/SI_500.cse, SI_501.cse and
+//   SI_509.cse, and no stream has a number from 505 to 509. The scripts of the places (res/plc) start them when an
+//   object is touched. In evt/02/02_020100, Luke_AddObj gives each object that Luke searches its sound: the SI effect
+//   509 for the door, and the streams 510 to 515 for the other objects.
+constexpr DseNumberRange kLayton4Effects[] = {{260, 260}, {263, 263}, {266, 266}, {269, 269},
+                                              {272, 272}, {280, 280}, {282, 288}, {500, 533}};
+
 constexpr DseCall kLayton4StreamPlay = {.routine = 0x020F10DC, .arguments = {0x02103720, 0x3F800000, 0, 0}};
 
 constexpr DseStreamKind kLayton4Streams[] = {
@@ -401,7 +445,8 @@ constexpr DseStreamKind kLayton4Streams[] = {
      .first = 139,
      .last = 599,
      .calls = {{{.routine = 0x020F0FA4, .arguments = {0x02103720, 0, 0, kDseSongNumber}, .stack = kLayton4StreamWords},
-                kLayton4StreamPlay}}},
+                kLayton4StreamPlay}},
+     .effects = kLayton4Effects},
 };
 
 constexpr DseCode kLayton4 = {
@@ -727,6 +772,83 @@ constexpr DseCode kSomaBringer = {
                      {.routine = 0x02055A80, .arguments = {0x0210BA4C, 0, 0, 0}, .registers = 1}}},
 };
 
+// Ni no Kuni: Shikkoku no Madoushi, Japan. DSE's driver has no loader of songs, and the game plays all its music as
+// streams. The game starts the opening's music, M_OP, first (overlay 13's 0x0207D690, 67.3 s into a run of the game,
+// before M01 at 176.6 s), and its kind comes first. The game's main (overlay 17's 0x020D1B64) starts its parts
+// (0x020D13A4) and runs the loop of its frames (0x020D18B4), which calls the sound manager's work for a frame
+// (0x020F63B0, from 0x020D191A). The word at 0x02144FE0 points to the manager. Its getter (0x020D16A4) makes it on
+// first use with its constructor (0x020F5F88), which makes the stream player's three slots (0x020F6FEC for each). The
+// constructor's 0x020F58B4 gives the driver's stream module the voices 10 to 15 (0x02052BC4) and starts the module
+// (0x02052E1C). The module writes DSE's records of the six voices, and DSE's next tick sets up their channels: PCM16
+// loops of 960 words at timer 512 and volume 0. One command starts the six. No code closes them. The player plays a
+// stream by raising the level of a slot's two channels (`channels_open`), and DSE plays its notes on voices 0 to 9
+// (ntdlib's dse::HeldVoicesOf). The hook replaces the loop of the frames. The title screen (overlay 13's 0x0207D2BC)
+// starts its music with the manager's start of a stream by name (0x020F670C): the manager, the name, the volume 127, 0,
+// and two words on the stack that it loads from a local at sp+0xC. By a reading of 0x020F6BA0, those words act only
+// when the slot already plays, and the stub passes 0. The start picks the manager's slot by the first letter after the
+// name's last slash (0x0205AED0): M for music, whose slot reads data/sound/str/bgm/ and the name, and S for the
+// jingles, whose names start with jingle/. The manager's work opens the stream (0x020F6E00: data/sound/str/, the slot's
+// folder, the name and .SAD). The other folders hold voices, the movies' sound, effects and the sounds of skills and
+// defeats.
+constexpr uint32_t kNiNoKuniOverlays[] = {17};
+constexpr DseCall kNiNoKuniStreamStart = {
+    .routine = 0x020F670D, .arguments = {0x02144FE0, kDseStreamName, 127, 0}, .loads = 0b0001, .stack_zeros = 2};
+
+constexpr DseStreamKind kNiNoKuniStreams[] = {
+    {.format = "data/sound/str/bgm/M_OP", .calls = {{kNiNoKuniStreamStart}}},
+    {.format = "data/sound/str/bgm/", .calls = {{kNiNoKuniStreamStart}}},
+    {.format = "data/sound/str/jingle/", .calls = {{kNiNoKuniStreamStart}}, .name_prefix = "jingle/"},
+};
+
+// Its six songs in data/sound/bgm/ (four jingles and two pieces) play on DSE, whose build in the game holds the code of
+// Inazuma Eleven 3: The Ogre's driver but not its loader of songs (ntdlib's dse/build.cpp). No code of the game loads a
+// song. The sound manager's load of a bank by name reads /data/sound/bgm/NAME.swd (0x020F61B0), and nothing gives it a
+// name. A set's stub therefore builds The Ogre's loader (0x02075FE8) on the game's routines, which are The Ogre's word
+// for word at other addresses: the header's check 0x0204F794 (0x02075720), the search of a song by id 0x02050F68
+// (0x02076BEC), the error 0x0204F270 (0x02075144), the turn of a word's bytes 0x0204F2E4 (0x020751B8), the song's
+// allocation 0x02050FB8 (0x02076C3C) and its set-up 0x02050E68 (0x02076AEC). The search of a song reads the list of
+// songs at 0x670 of the driver's state 0x020774E0. The manager calls DSE's load of a bank (0x0204FDC4, from
+// 0x020F6278), its start of a song (0x02050598, from 0x020F6494, with the volume at 0xC of the parameters) and its stop
+// (0x02050680, from 0x020F64B6). The stub reads the song's file and its bank's with the game's read of a file
+// (0x0204A2EC), which the sound's objects use (0x020F5BFE), and loads the song before the bank, as The Ogre's player
+// does. It starts the song with flags 4 and the volume of its level, then runs the frames. The manager's start of a
+// song (0x020F646C) converts the request's volume by the master level (0x020F6544): the byte at 0x0213CD64, which the
+// constructor sets to 0x80 (0x020F5FDE). A request of 127 then gives 127. Runs read 0x80 at the hook on the four boots
+// and at the title's start of M_OP. The loader goes over the routine 0x020E3854, and its search of the chunk over
+// 0x020D22D8. Only the loop of the frames calls them (0x020D1912 and 0x020D1990): the hook replaces the loop, and no
+// other code of the ARM9 binary or of an overlay names them.
+constexpr DseCode kNiNoKuni = {
+    .game_code = "B2KJ",
+    .overlays = kNiNoKuniOverlays,
+    .hook = 0x020D18B5,
+    .hook_end = 0x020D1998,
+    .start = DseStartKind::kCalls,
+    .sleep = 0x02007044,
+    .load_bank = 0x0204FDC4,
+    .start_song = 0x02050598,
+    .stop_song = 0x02050680,
+    .song_loader = {.check_header = 0x0204F794,
+                    .find_song = 0x02050F68,
+                    .error = 0x0204F270,
+                    .swap_bytes = 0x0204F2E4,
+                    .allocate = 0x02050FB8,
+                    .initialise = 0x02050E68,
+                    .songs = 0x020774E0 + 0x670,
+                    .read_file = 0x0204A2EC,
+                    .place = 0x020E3854,
+                    .place_end = 0x020E3978,
+                    .search = 0x020D22D8,
+                    .search_end = 0x020D2414},
+    .volume_in_parameters = true,
+    .bgm_format = "data/sound/bgm/",
+    .frame_wait = 0x02008DB8,
+    .song_before_bank = true,
+    .frame_calls = {{{.routine = 0x020F63B1, .arguments = {0x02144FE0, 0, 0, 0}, .registers = 1, .loads = 0b0001}}},
+    .streams = kNiNoKuniStreams,
+    .stream_build = SadlBuild::kLater,
+    .channels_open = true,
+};
+
 constexpr DseCode kGames[] = {kExplorersOfSky,
                               kExplorersOfTime,
                               kExplorersOfDarkness,
@@ -743,7 +865,8 @@ constexpr DseCode kGames[] = {kExplorersOfSky,
                               kLuminousArc2,
                               kLuminousArc3,
                               kLuminousArc,
-                              kSomaBringer};
+                              kSomaBringer,
+                              kNiNoKuni};
 
 // The second programs of the games of kGames.
 constexpr DseProgram kPrograms[] = {{.name = "ll", .code = kLayton4LondonLife}};
@@ -769,6 +892,12 @@ constexpr uint32_t kJumpToNextWord = 0xE51FF004;
 constexpr uint32_t kBlMask = 0xFF000000;
 constexpr uint32_t kBl = 0xEB000000;
 constexpr uint32_t kB = 0xEA000000;
+// The first instructions of the routines of DSE's later build that push no registers: the search of a song by id
+// (ldr r3, [pc, #0x40], the address of the interrupts' master enable) and the turn of a word's bytes
+// (mov r3, r0, lsr #24).
+constexpr uint32_t kFindSongFirst = 0xE59F3040;
+constexpr uint32_t kSwapBytesFirst = 0xE1A03C20;
+
 constexpr uint32_t kCmpImmediateMask = 0xFFF0F000;
 constexpr uint32_t kCmpImmediate = 0xE3500000;
 constexpr uint32_t kImmediateBits = 0xFFF;
@@ -812,10 +941,11 @@ std::vector<uint8_t> JumpToStub(const DseCode& code)
     return bytes;
 }
 
-// The word at `address`. The caller has checked that `arm9` contains it.
+// The word at `address`, a multiple of 4. The caller has checked that `arm9` contains it. Throws
+// std::bad_optional_access for an address that isn't a multiple of 4 (ntdlib::ntr::WordAt).
 uint32_t CodeWord(const ntr::LoadedCode& arm9, uint32_t address)
 {
-    return *WordAt(arm9, address);
+    return ntr::WordAt(arm9, address).value();
 }
 
 // The overlay of `code.overlays` that contains `address` in `rom`'s table, or null.
@@ -871,6 +1001,16 @@ bool ListsDseGame(std::string_view game_code)
     return std::ranges::find(kGames, game_code, &DseCode::game_code) != std::end(kGames);
 }
 
+bool HasSongLoader(const DseCode& code)
+{
+    return code.song_loader.place != 0;
+}
+
+uint32_t LoadSongRoutine(const DseCode& code)
+{
+    return HasSongLoader(code) ? code.song_loader.place : code.load_song;
+}
+
 bool DseTakesLevel(const DseCode& code)
 {
     const auto takes = [](const DseCall& call)
@@ -879,6 +1019,36 @@ bool DseTakesLevel(const DseCode& code)
     };
 
     return code.play_bgm_level != 0 || std::ranges::any_of(code.calls, takes);
+}
+
+std::vector<uint32_t> DseDriverRoutines(const DseCode& game)
+{
+    const std::array<uint32_t, 4> driver = {game.load_bank, game.load_song, game.start_song, game.stop_song};
+    const bool no_driver = std::ranges::all_of(driver, [](uint32_t routine) { return routine == 0; });
+    std::vector<uint32_t> routines = {game.sleep};
+    if (!no_driver)
+    {
+        // A build of DSE with no load of a song gives the routines of the loader that a set builds, and the game's read
+        // of a file, in place of the load.
+        const DseSongLoader& loader = game.song_loader;
+        routines.push_back(game.load_bank);
+        if (!HasSongLoader(game))
+        {
+            routines.push_back(game.load_song);
+        }
+        routines.insert(routines.end(), {game.start_song, game.stop_song});
+        if (HasSongLoader(game))
+        {
+            routines.insert(routines.end(),
+                            {loader.check_header, loader.error, loader.allocate, loader.initialise, loader.read_file});
+        }
+    }
+    if (game.set_song != 0)
+    {
+        routines.push_back(game.set_song);
+    }
+
+    return routines;
 }
 
 namespace
@@ -902,14 +1072,16 @@ bool CheckDseCode(const ntr::Rom& rom, const DseCode& game, std::string& error)
     // A game with no loop of the game's frames to cut, or with no limits, has no checks of them.
     const bool cut = game.frame_cut != 0;
     const bool limits = game.start == DseStartKind::kNumber;
-    std::vector<uint32_t> routines = {game.sleep, game.load_bank, game.load_song, game.start_song, game.stop_song};
-    if (game.set_song != 0)
-    {
-        routines.push_back(game.set_song);
-    }
+    std::vector<uint32_t> routines = DseDriverRoutines(game);
 
-    // The calls of routines that push no registers, each with its first instruction.
+    // The calls of routines that push no registers, each with its first instruction. The loader's search of a song by
+    // id and its turn of a word's bytes are such routines.
+    const DseSongLoader& loader = game.song_loader;
     std::vector<std::pair<uint32_t, uint32_t>> leaves;
+    if (HasSongLoader(game))
+    {
+        leaves.insert(leaves.end(), {{loader.find_song, kFindSongFirst}, {loader.swap_bytes, kSwapBytesFirst}});
+    }
     if (game.start == DseStartKind::kCalls)
     {
         std::vector<std::span<const DseCall>> call_lists = {
@@ -961,6 +1133,10 @@ bool CheckDseCode(const ntr::Rom& rom, const DseCode& game, std::string& error)
     if (game.stub != 0)
     {
         addresses.insert(addresses.end(), {game.stub, game.stub_end - 4});
+    }
+    if (HasSongLoader(game))
+    {
+        addresses.insert(addresses.end(), {loader.place, loader.place_end - 4, loader.search, loader.search_end - 4});
     }
     if (cut)
     {
@@ -1035,14 +1211,27 @@ bool CheckDseCode(const ntr::Rom& rom, const DseCode& game, std::string& error)
     }
 
     // The place of a stub away from the hook starts a routine of the game, ARM or Thumb, or in a set's library the
-    // stub, with the jump at the hook.
-    const uint32_t stub_first = game.stub != 0 ? word_at(game.stub) : 0;
-    const bool stub_routine = (stub_first & kPushLrMask) == kPushLr || (stub_first & kThumbPushLrMask) == kThumbPushLr;
+    // stub, with the jump at the hook. The places of the song loader start routines of the game, or in a set's library
+    // the loader and its search.
+    const auto starts_routine = [&](uint32_t address)
+    {
+        const uint32_t first = word_at(address);
+        return (first & kPushLrMask) == kPushLr || (first & kThumbPushLrMask) == kThumbPushLr;
+    };
     const bool jump = word_at(game.hook) == kThumbToArm || word_at(game.hook) == kJumpToNextWord;
-    if (game.stub != 0 && !stub_routine && !jump)
+    if (game.stub != 0 && !starts_routine(game.stub) && !jump)
     {
         error = "the game's code at " + xsflib::Hex(game.stub, 8, true) + " isn't the routine that 2sfrip expects";
         return false;
+    }
+
+    for (const uint32_t place : {loader.place, loader.search})
+    {
+        if (place != 0 && !starts_routine(place))
+        {
+            error = "the game's code at " + xsflib::Hex(place, 8, true) + " isn't the routine that 2sfrip expects";
+            return false;
+        }
     }
 
     if (!IsThumb(game.hook) && !is(game.hook - 4, kBl) && !routine_at(game.hook))
@@ -1190,7 +1379,9 @@ std::optional<DseStart> DseStartOf(const DseCode& code, const DseLimits& limits,
 
 std::vector<DseStream> DseStreams(const ntr::Rom& rom, const DseCode& code)
 {
+    // A stream belongs to the first kind that reaches it.
     std::vector<DseStream> streams;
+    std::set<uint32_t> taken;
     for (std::size_t kind = 0; kind < code.streams.size(); kind++)
     {
         const DseStreamKind& stream_kind = code.streams[kind];
@@ -1201,7 +1392,8 @@ std::vector<DseStream> DseStreams(const ntr::Rom& rom, const DseCode& code)
             const std::string file_name = file.path.substr(slash + 1);
             const std::size_t dot = file_name.rfind('.');
             const std::string label = file_name.substr(0, dot);
-            if (dot == std::string::npos || file_name.substr(dot) != ".SAD" || !ReadSadlHeader(rom.FileData(file.id)))
+            if (dot == std::string::npos || file_name.substr(dot) != ".SAD" || taken.contains(file.id) ||
+                !ReadSadlHeader(rom.FileData(file.id)))
             {
                 continue;
             }
@@ -1216,21 +1408,47 @@ std::vector<DseStream> DseStreams(const ntr::Rom& rom, const DseCode& code)
                 continue;
             }
 
+            if (std::string_view(stream_kind.format).find('%') == std::string_view::npos)
+            {
+                const std::string name = stream_kind.name_prefix + label;
+                if (file.path.starts_with(stream_kind.format) && name.size() < kDseNameBytes)
+                {
+                    found.push_back(
+                        {.path = file.path, .file_id = file.id, .kind = kind, .name = name, .label = label});
+                }
+                continue;
+            }
+
             for (uint32_t number = stream_kind.first; number <= stream_kind.last; number++)
             {
                 char path[64];
                 std::snprintf(path, sizeof path, stream_kind.format, number);
                 if (file.path == path)
                 {
-                    found.push_back(
-                        {.path = file.path, .file_id = file.id, .kind = kind, .number = number, .label = label});
+                    const auto has = [number](const DseNumberRange& range)
+                    {
+                        return range.first <= number && number <= range.last;
+                    };
+                    found.push_back({.path = file.path,
+                                     .file_id = file.id,
+                                     .kind = kind,
+                                     .number = number,
+                                     .label = label,
+                                     .effect = std::ranges::any_of(stream_kind.effects, has)});
                     break;
                 }
             }
         }
         std::ranges::sort(found, {}, &DseStream::path);
+        for (const DseStream& stream : found)
+        {
+            taken.insert(stream.file_id);
+        }
         streams.insert(streams.end(), found.begin(), found.end());
     }
+
+    // The sound effects go after the music.
+    std::ranges::stable_partition(streams, std::logical_not{}, &DseStream::effect);
 
     return streams;
 }
@@ -1560,10 +1778,7 @@ namespace
 // The name of `start` in kDseNameBytes, padded with zeros.
 std::vector<uint8_t> NameBytes(const DseStart& start)
 {
-    std::vector<uint8_t> bytes(kDseNameBytes, 0);
-    std::ranges::copy(start.name.substr(0, kDseNameBytes - 1), bytes.begin());
-
-    return bytes;
+    return TextField(start.name, kDseNameBytes);
 }
 
 // The stub of a game that starts a song by name: the start of music in the first slot with no fade-out, then for each
@@ -1593,11 +1808,7 @@ DseStub BuildNamedStub(const DseCode& code, const DseStart& start)
 
     a.Pool();
     a.Bind(data);
-    const std::vector<uint8_t> name = NameBytes(start);
-    for (std::size_t i = 0; i < name.size(); i += 4)
-    {
-        a.Word(xsflib::LoadLe32(&name[i]));
-    }
+    EmitWords(a, NameBytes(start));
 
     DseStub stub;
     stub.start_offset = a.Address(data) - code.hook;
@@ -1615,8 +1826,9 @@ constexpr int kCallsFramesField = 16;
 
 // The calls of `calls` whose routines aren't 0, each with its words of 0 on the stack and its arguments: the word at
 // `data` plus the call's base for kDseSongNumber, the level at `data` for kDseSongLevel, the change's volume and frames
-// at `data` for kDseChangeVolume and kDseChangeFrames, and the word at the address for an argument that the call loads.
-void MakeCalls(arm::ArmAssembler& a, std::span<const DseCall> calls, int data)
+// at `data` for kDseChangeVolume and kDseChangeFrames, the address of the label `name` for kDseStreamName, and the word
+// at the address for an argument that the call loads.
+void MakeCalls(arm::ArmAssembler& a, std::span<const DseCall> calls, int data, int name)
 {
     constexpr int kScratch = 12;
     constexpr int kSp = 13;
@@ -1670,6 +1882,10 @@ void MakeCalls(arm::ArmAssembler& a, std::span<const DseCall> calls, int data)
                 a.LoadAddress(kScratch, data);
                 a.Ldr(rd, kScratch, kCallsFramesField);
             }
+            else if (call.arguments[r] == kDseStreamName && !literal)
+            {
+                a.LoadAddress(rd, name);
+            }
             else
             {
                 a.LoadConstant(rd, call.arguments[r]);
@@ -1696,6 +1912,7 @@ DseStub BuildCallsStub(const DseCode& code, const DseStart& start)
     constexpr int kScratch = 12;
     arm::ArmAssembler a(StubAddress(code));
     const int data = a.NewLabel();
+    const int name = a.NewLabel();
     const int loop = a.NewLabel();
     if (IsThumb(code.hook) && code.stub == 0)
     {
@@ -1706,14 +1923,14 @@ DseStub BuildCallsStub(const DseCode& code, const DseStart& start)
     const bool change = code.change_calls.front().routine != 0;
     const auto music = [&]
     {
-        MakeCalls(a, code.calls, data);
+        MakeCalls(a, code.calls, data, name);
         if (change)
         {
             a.LoadAddress(kScratch, data);
             a.Ldr(kScratch, kScratch, kCallsChangeField);
             a.Cmp(kScratch, 0);
             a.B(loop, arm::Condition::kEq);
-            MakeCalls(a, code.change_calls, data);
+            MakeCalls(a, code.change_calls, data, name);
         }
     };
 
@@ -1728,7 +1945,7 @@ DseStub BuildCallsStub(const DseCode& code, const DseStart& start)
         music();
         a.B(loop);
         a.Bind(me);
-        MakeCalls(a, code.me_calls, data);
+        MakeCalls(a, code.me_calls, data, name);
     }
     else
     {
@@ -1740,7 +1957,7 @@ DseStub BuildCallsStub(const DseCode& code, const DseStart& start)
     if (code.frame_wait != 0)
     {
         CallOnArm9(a, code.frame_wait);
-        MakeCalls(a, code.frame_calls, data);
+        MakeCalls(a, code.frame_calls, data, name);
     }
     else
     {
@@ -1769,6 +1986,17 @@ DseStub BuildCallsStub(const DseCode& code, const DseStart& start)
         a.Word(start.change ? static_cast<uint32_t>(start.change->frames) : 0);
     }
 
+    // A stream's name, where a call passes it.
+    a.Bind(name);
+    if (!start.name.empty())
+    {
+        const std::vector<uint8_t> name_bytes = NameBytes(start);
+        for (std::size_t i = 0; i < name_bytes.size(); i += 4)
+        {
+            a.Word(xsflib::LoadLe32(&name_bytes[i]));
+        }
+    }
+
     DseStub stub;
     stub.start_offset = a.Address(data) - StubAddress(code);
     stub.bytes = a.Finish();
@@ -1776,7 +2004,354 @@ DseStub BuildCallsStub(const DseCode& code, const DseStart& start)
     return stub;
 }
 
+// A path of the stub's data of a game with a DseSongLoader: `path` from the file system's root, padded with zeros to
+// kDsePathBytes. Throws std::runtime_error for a path that doesn't fit.
+std::vector<uint8_t> PathBytes(const std::string& path)
+{
+    const std::string rooted = "/" + path;
+    if (rooted.size() >= kDsePathBytes)
+    {
+        throw std::runtime_error("the path " + rooted + " is longer than the stub's " +
+                                 std::to_string(kDsePathBytes - 1) + " bytes");
+    }
+
+    std::vector<uint8_t> bytes(kDsePathBytes, 0);
+    std::ranges::copy(rooted, bytes.begin());
+
+    return bytes;
+}
+
+// A call of the ARM9's routine at `address` in one instruction, where the code at `a` reaches it: bl for ARM code.
+// Thumb code takes CallOnArm9.
+void CallNear(arm::ArmAssembler& a, uint32_t address)
+{
+    if (IsThumb(address))
+    {
+        CallOnArm9(a, address);
+        return;
+    }
+
+    a.Word(BranchLink(a.Here(), address));
+}
+
+// The offsets in the data of the stub of a game with a DseSongLoader: the two paths, the words that get the addresses
+// of the files' buffers, and DSE's parameters of the start (ntdlib::dse::StartParameters).
+constexpr int kLoaderSongPath = 0;
+constexpr int kLoaderBankPath = kDsePathBytes;
+constexpr int kLoaderSongBuffer = 2 * kDsePathBytes;
+constexpr int kLoaderBankBuffer = kLoaderSongBuffer + 4;
+constexpr int kLoaderParameters = kLoaderBankBuffer + 4;
+
+// The stub of a start of a game with a DseSongLoader: the game's read of the song's file and of its bank's, then the
+// load of the song by the loader and of the bank by DSE, in the game's order, then DSE's start of the song with the
+// parameters of the start's level, then for each frame the wait and the game's work, or else sleeps.
+DseStub BuildLoaderStub(const DseCode& code, const DseStart& start)
+{
+    constexpr int kData = 5; // the data's address, kept across the calls
+    constexpr int kSong = 4; // the song's id
+    constexpr int kScratch = 12;
+    const DseSongLoader& loader = code.song_loader;
+    arm::ArmAssembler a(StubAddress(code));
+    const int data = a.NewLabel();
+    const int loop = a.NewLabel();
+    if (IsThumb(code.hook) && code.stub == 0)
+    {
+        a.Word(kThumbToArm);
+    }
+
+    // The files, whole: the bytes to read go on the stack. The read takes no first argument.
+    a.LoadAddress(kData, data);
+    a.Mov(kScratch, 0);
+    a.Push(1 << kScratch);
+    for (const auto& [buffer, path] :
+         {std::pair(kLoaderSongBuffer, kLoaderSongPath), std::pair(kLoaderBankBuffer, kLoaderBankPath)})
+    {
+        a.Add(1, kData, buffer);
+        a.Add(2, kData, path);
+        a.Mov(3, 0);
+        CallNear(a, loader.read_file);
+    }
+    a.Add(arm::kSp, arm::kSp, 4);
+
+    // The song by the loader and the bank by DSE, then the song's start.
+    const auto load_song = [&]
+    {
+        a.Ldr(0, kData, kLoaderSongBuffer);
+        CallNear(a, LoadSongRoutine(code));
+        a.MovRegister(kSong, 0);
+    };
+    const auto load_bank = [&]
+    {
+        a.Ldr(0, kData, kLoaderBankBuffer);
+        a.Mov(1, 0);
+        a.Mov(2, 0);
+        CallNear(a, code.load_bank);
+    };
+    if (code.song_before_bank)
+    {
+        load_song();
+        load_bank();
+    }
+    else
+    {
+        load_bank();
+        load_song();
+    }
+    a.MovRegister(0, kSong);
+    a.Add(1, kData, kLoaderParameters);
+    a.Mov(2, 1);
+    CallNear(a, code.start_song);
+
+    // The main thread runs the frames or sleeps from then on.
+    a.Bind(loop);
+    if (code.frame_wait != 0)
+    {
+        CallNear(a, code.frame_wait);
+        MakeCalls(a, code.frame_calls, data, data);
+    }
+    else
+    {
+        a.LoadConstant(0, kSleepMs);
+        CallNear(a, code.sleep);
+    }
+    a.B(loop);
+
+    // The paths, the buffers' words and the start's parameters. Flags 4 select the volume and its time, at 0xC. The
+    // other words stay 0, as the game's sound manager writes its parameters (0x020F6474 to 0x020F6488).
+    a.Pool();
+    a.Bind(data);
+    for (const std::string& path : {start.name, start.bank})
+    {
+        const std::vector<uint8_t> bytes = PathBytes(path);
+        for (std::size_t i = 0; i < bytes.size(); i += 4)
+        {
+            a.Word(xsflib::LoadLe32(&bytes[i]));
+        }
+    }
+    a.Word(0);
+    a.Word(0);
+    const ntdlib::dse::StartParameters parameters =
+        ntdlib::dse::StartOf({.suffix = "", .level = static_cast<int>(start.level)});
+    a.Word(parameters.flags);
+    a.Word(0);
+    a.Word(0);
+    a.Word(static_cast<uint16_t>(parameters.volume) | static_cast<uint32_t>(parameters.volume_ms) << 16);
+    a.Word(0);
+
+    DseStub stub;
+    stub.start_offset = a.Address(data) + kLoaderSongPath - StubAddress(code);
+    stub.bytes = a.Finish();
+
+    return stub;
+}
+
+// Throws std::runtime_error when `bytes` bytes of the code `what` don't fit its place, from `place` to `end`.
+void CheckPlace(const std::string& what, std::size_t bytes, uint32_t place, uint32_t end)
+{
+    if (bytes > end - place)
+    {
+        throw std::runtime_error(what + " takes " + std::to_string(bytes) + " bytes, and its place has " +
+                                 std::to_string(end - place));
+    }
+}
+
+// The magic words that DSE's later build compares after it turns their bytes around: a song's file, its chunk and the
+// end's chunk, and the song's allocation. The version of the song's file.
+constexpr uint32_t kSmdlMagic = 0x736D646C;      // "smdl"
+constexpr uint32_t kSongMagic = 0x736F6E67;      // "song"
+constexpr uint32_t kEndMagic = 0x656F6420;       // "eod "
+constexpr uint32_t kSongAllocation = 0x7165736D; // "msq", in the allocation's tag
+constexpr uint32_t kSmdlVersion = 0x415;
+
+// The codes of the loader's failures: a song of the file's id is loaded already, the file has no song's chunk, and
+// the driver has no room for the song (the allocation reports it).
+constexpr uint32_t kLoadedError = 0xFFFFFFB7;   // -73
+constexpr uint32_t kNoChunkError = 0xFFFFFFBD;  // -67
+constexpr uint32_t kNoMemoryError = 0xFFFFFF80; // -128
+
+// The interrupts' master enable (REG_IME).
+constexpr uint32_t kIme = 0x04000208;
+
+// The loader of `loader` at its place (DseSongLoader).
+std::vector<uint8_t> BuildLoader(const DseSongLoader& loader)
+{
+    constexpr int kSong = 4;
+    constexpr int kCode = 4; // the failure's code, before the song exists
+    constexpr int kChunk = 5;
+    constexpr int kId = 7;
+    constexpr int kFile = 8;
+    constexpr uint16_t kSaved = 0x41F0;    // r4 to r8 and lr
+    constexpr uint16_t kRestored = 0x81F0; // r4 to r8 and pc
+    constexpr uint32_t kSignBit = 0x80000000;
+    constexpr uint32_t kIdBase = 0x10000;
+    constexpr int kAllocationBytes = 6;
+    constexpr int kAllocationCount = 7;
+    constexpr int kIdField = 0x28;
+    constexpr int kFileField = 0x1C;
+    constexpr int kFlagField = 0xA;
+    constexpr int kNextField = 0xA4;
+    arm::ArmAssembler a(loader.place);
+    const int fail = a.NewLabel();
+    const int done = a.NewLabel();
+    const int walk = a.NewLabel();
+    const int last = a.NewLabel();
+
+    // The header's check gives the file's id, or reports a failure and gives its code. The check takes r3 as the
+    // loader's code passes it.
+    a.Push(kSaved);
+    a.MovRegister(kFile, 0);
+    a.LoadConstant(1, kSmdlMagic);
+    a.LoadConstant(2, kSmdlVersion);
+    a.Mov(3, 4);
+    CallNear(a, loader.check_header);
+    a.Tst(0, kSignBit);
+    a.B(done, arm::Condition::kNe);
+
+    // A song of the id mustn't be loaded already.
+    a.Add(kId, 0, kIdBase);
+    a.MovRegister(0, kId);
+    CallNear(a, loader.find_song);
+    a.Cmp(0, 0);
+    a.LoadConstant(kCode, kLoadedError);
+    a.MovRegister(1, kId);
+    a.B(fail, arm::Condition::kNe);
+
+    // The song's chunk.
+    a.MovRegister(0, kFile);
+    a.Mov(1, 1);
+    CallNear(a, loader.search);
+    a.MovRegister(kChunk, 0);
+    a.Cmp(kChunk, 0);
+    a.LoadConstant(kCode, kNoChunkError);
+    a.MovRegister(1, kFile);
+    a.B(fail, arm::Condition::kEq);
+
+    // The song, set up from the chunk.
+    a.Ldrb(0, kChunk, kAllocationBytes);
+    a.Ldrb(1, kChunk, kAllocationCount);
+    a.LoadConstant(2, kSongAllocation);
+    CallNear(a, loader.allocate);
+    a.MovRegister(kSong, 0);
+    a.Cmp(kSong, 0);
+    a.LoadConstant(0, kNoMemoryError);
+    a.B(done, arm::Condition::kEq);
+    a.Str(kId, kSong, kIdField);
+    a.MovRegister(1, kChunk);
+    a.Str(kFile, kSong, kFileField);
+    a.MovRegister(0, kSong);
+    CallNear(a, loader.initialise);
+    a.Mov(1, 0);
+    a.Strb(1, kSong, kFlagField);
+
+    // The song goes at the end of the driver's list, with the interrupts off: r2 is the word that gets it.
+    a.LoadConstant(0, kIme);
+    a.Ldrh(3, 0);
+    a.Strh(1, 0);
+    a.LoadConstant(2, loader.songs);
+    a.Ldr(0, 2);
+    a.Bind(walk);
+    a.Cmp(0, 0);
+    a.B(last, arm::Condition::kEq);
+    a.Add(2, 0, kNextField);
+    a.Ldr(0, 0, kNextField);
+    a.B(walk);
+    a.Bind(last);
+    a.Str(kSong, 2);
+    a.LoadConstant(1, kIme);
+    a.Ldrh(0, 1);
+    a.Strh(3, 1);
+    a.Ldr(0, kSong, kIdField);
+    a.Bind(done);
+    a.Pop(kRestored);
+
+    // A failure: the driver's report, with the code in kCode and its value in r1.
+    a.Bind(fail);
+    a.MovRegister(0, kCode);
+    a.Mov(2, 0);
+    CallNear(a, loader.error);
+    a.MovRegister(0, kCode);
+    a.B(done);
+
+    std::vector<uint8_t> bytes = a.Finish();
+    CheckPlace("the song loader", bytes.size(), loader.place, loader.place_end);
+
+    return bytes;
+}
+
+// The loader's search of the song's chunk at its place: (the file, the chunk's value at 0x10). Gives the address of the
+// chunk's data, 0x10 bytes in, or 0 where the chunk 'eod ' comes first. The assembler has no add of two registers: the
+// code subtracts the negated value.
+std::vector<uint8_t> BuildChunkSearch(const DseSongLoader& loader)
+{
+    constexpr int kChunk = 4;
+    constexpr int kValue = 5;
+    constexpr int kSong = 6;
+    constexpr int kEnd = 7;
+    constexpr uint16_t kSaved = 0x40F0;    // r4 to r7 and lr
+    constexpr uint16_t kRestored = 0x80F0; // r4 to r7 and pc
+    constexpr int kFirstChunk = 0x40;
+    constexpr int kAlignmentField = 8;
+    constexpr int kSizeField = 0xC;
+    constexpr int kChunkHeader = 0x10;
+    arm::ArmAssembler a(loader.search);
+    const int next = a.NewLabel();
+    const int found = a.NewLabel();
+    const int none = a.NewLabel();
+    const int chunk = a.NewLabel();
+
+    a.Push(kSaved);
+    a.LoadConstant(kSong, kSongMagic);
+    a.LoadConstant(kEnd, kEndMagic);
+    a.MovRegister(kValue, 1);
+    a.Add(kChunk, 0, kFirstChunk);
+
+    a.Bind(chunk);
+    a.Ldr(0, kChunk);
+    CallNear(a, loader.swap_bytes);
+    a.CmpRegister(0, kEnd);
+    a.B(none, arm::Condition::kEq);
+    a.CmpRegister(0, kSong);
+    a.B(next, arm::Condition::kNe);
+    a.Ldrh(1, kChunk, kChunkHeader);
+    a.CmpRegister(1, kValue);
+    a.B(found, arm::Condition::kEq);
+
+    // The next chunk: the header and the size, rounded up to the chunk's alignment.
+    a.Bind(next);
+    a.Ldrb(1, kChunk, kAlignmentField);
+    a.Ldr(0, kChunk, kSizeField);
+    a.Sub(2, 1, 1);
+    a.Add(0, 0, kChunkHeader);
+    a.Mov(3, 0);
+    a.SubRegister(3, 3, 2);
+    a.SubRegister(0, 0, 3);
+    a.LoadConstant(1, 0xFFFFFFFF);
+    a.SubRegister(1, 1, 2);
+    a.AndRegister(0, 1, 0);
+    a.Mov(3, 0);
+    a.SubRegister(3, 3, 0);
+    a.SubRegister(kChunk, kChunk, 3);
+    a.B(chunk);
+
+    a.Bind(found);
+    a.Add(0, kChunk, kChunkHeader);
+    a.Pop(kRestored);
+    a.Bind(none);
+    a.Mov(0, 0);
+    a.Pop(kRestored);
+
+    std::vector<uint8_t> bytes = a.Finish();
+    CheckPlace("the song loader's search", bytes.size(), loader.search, loader.search_end);
+
+    return bytes;
+}
+
 } // namespace
+
+DseLoaderCode BuildDseSongLoader(const DseCode& code)
+{
+    return {.loader = BuildLoader(code.song_loader), .search = BuildChunkSearch(code.song_loader)};
+}
 
 DseStub BuildDseStreamStub(const DseCode& code, const DseStream& stream)
 {
@@ -1789,7 +2364,7 @@ DseStub BuildDseStreamStub(const DseCode& code, const DseStream& stream)
     stream_code.calls = code.streams[stream.kind].calls;
     stream_code.me_calls = {};
 
-    return BuildCallsStub(stream_code, {.number = stream.number});
+    return BuildCallsStub(stream_code, {.number = stream.number, .name = stream.name});
 }
 
 DseStub BuildDseStub(const DseCode& code, const DseStart& start)
@@ -1797,6 +2372,11 @@ DseStub BuildDseStub(const DseCode& code, const DseStart& start)
     if (code.start == DseStartKind::kName)
     {
         return BuildNamedStub(code, start);
+    }
+
+    if (HasSongLoader(code) && !start.bank.empty())
+    {
+        return BuildLoaderStub(code, start);
     }
 
     if (code.start == DseStartKind::kCalls)
@@ -1859,6 +2439,14 @@ DseStub BuildDseStub(const DseCode& code, const DseStart& start)
 
 std::vector<uint8_t> DseStartWords(const DseStart& start, const DseStart& library)
 {
+    if (!start.bank.empty())
+    {
+        std::vector<uint8_t> words = PathBytes(start.name);
+        const std::vector<uint8_t> bank = PathBytes(start.bank);
+        words.insert(words.end(), bank.begin(), bank.end());
+        return words;
+    }
+
     if (!start.name.empty())
     {
         return NameBytes(start);
@@ -1927,10 +2515,9 @@ void CheckDseStubPlace(const DseCode& code, const DseStub& stub)
                                  std::to_string(code.hook_end - CodeAddress(code.hook)));
     }
 
-    if (code.stub != 0 && stub.bytes.size() > code.stub_end - code.stub)
+    if (code.stub != 0)
     {
-        throw std::runtime_error("the stub takes " + std::to_string(stub.bytes.size()) + " bytes, and its place has " +
-                                 std::to_string(code.stub_end - code.stub));
+        CheckPlace("the stub", stub.bytes.size(), code.stub, code.stub_end);
     }
 }
 
@@ -1969,6 +2556,20 @@ DseSet MakeDseSet(const ntr::Rom& rom, const DseCode& code, const DseStub& stub,
     if (code.stub != 0)
     {
         std::ranges::copy(stub.bytes, hook_code.begin() + (code.stub - hook_code_base));
+    }
+
+    // The song loader, in the same code.
+    if (HasSongLoader(code))
+    {
+        const DseSongLoader& places = code.song_loader;
+        if (OverlayAt(rom, code, places.place) != overlay || OverlayAt(rom, code, places.search) != overlay)
+        {
+            throw std::runtime_error("the song loader's places must be in the code that contains the hook");
+        }
+
+        const DseLoaderCode loader = BuildDseSongLoader(code);
+        std::ranges::copy(loader.loader, hook_code.begin() + (places.place - hook_code_base));
+        std::ranges::copy(loader.search, hook_code.begin() + (places.search - hook_code_base));
     }
 
     if (code.frame_cut != 0)
@@ -2052,7 +2653,7 @@ DseMiniRun RunDseMini(std::span<const uint8_t> image, const DseCode& code, uint6
         std::span<const uint8_t> file;
     };
     const Step bank_step = {code.load_bank, "the bank", bank};
-    const Step song_step = {code.load_song, "the song", song};
+    const Step song_step = {LoadSongRoutine(code), "the song", song};
     const Step steps[] = {code.song_before_bank ? song_step : bank_step, code.song_before_bank ? bank_step : song_step};
     std::vector<ntr::SoundOutput> out;
     const auto limit = static_cast<uint64_t>(seconds * ntr::kSystemClockHz);
@@ -2088,7 +2689,7 @@ DseMiniRun RunDseMini(std::span<const uint8_t> image, const DseCode& code, uint6
         fail("DSE doesn't start the song within " + std::to_string(static_cast<int>(seconds)) + " s of the boot");
         return run;
     }
-    run.start_ms = static_cast<double>(machine->Clock()) * 1000.0 / ntr::kSystemClockHz;
+    run.start_ms = ClockMs(machine->Clock());
     started = true;
     out.clear();
 
@@ -2141,7 +2742,7 @@ DseMiniRun RunDseMini(std::span<const uint8_t> image, const DseCode& code, uint6
     const uint64_t end = start_clock + static_cast<uint64_t>(kDseMiniPlaySeconds * ntr::kSystemClockHz);
     if (machine->Run(end, out))
     {
-        run.stop_ms = static_cast<double>(machine->Clock() - start_clock) * 1000.0 / ntr::kSystemClockHz;
+        run.stop_ms = ClockMs(machine->Clock() - start_clock);
     }
 
     OutputWatch watch;

@@ -19,8 +19,7 @@
 namespace twosf::testing
 {
 
-// bx lr, mov r0, #1, stmfd sp!, {r4, lr} and ldmfd sp!, {r4, pc}.
-constexpr uint32_t kReturn = 0xE12FFF1E;
+// mov r0, #1, stmfd sp!, {r4, lr} and ldmfd sp!, {r4, pc}.
 constexpr uint32_t kOne = 0xE3A00001;
 constexpr uint32_t kPush = 0xE92D4010;
 constexpr uint32_t kPop = 0xE8BD8010;

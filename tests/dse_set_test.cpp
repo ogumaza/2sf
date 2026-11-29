@@ -28,6 +28,7 @@
 
 #include "backup_image.h"
 #include "dse_test_code.h"
+#include "sadl_file.h"
 #include "stub_memory.h"
 
 namespace
@@ -715,6 +716,94 @@ void TestStop()
     Check(!plays.error && !plays.stop_ms, "the game leaves the song alone: " + plays.error.value_or(""));
 }
 
+// A kind of streams started by the game's calls lists its streams by number, in the order of their paths, with those of
+// its effects marked as sound effects and moved after the others. A file outside the kind's numbers, or with no
+// stream's header, isn't a stream.
+void TestStreamEffects()
+{
+    const std::vector<uint8_t> stream = twosf::testing::SadlFile(0xB4, 2, 2, std::vector<uint8_t>(16, 0x80), false);
+    ntdlib::testing::nds_files::Image spec;
+    spec.files = {{"str/012.SAD", stream}, {"str/010.SAD", stream},
+                  {"str/011.SAD", stream}, {"str/013.SAD", std::vector<uint8_t>(0x80, 0)},
+                  {"str/020.SAD", stream}, {"str/099.SAD", stream}};
+    const std::vector<uint8_t> image = ntdlib::testing::nds_files::BuildImage(spec).first;
+    const ntdlib::ntr::Rom rom = ntdlib::ntr::Rom::Parse(image);
+    static constexpr twosf::rip::DseNumberRange kEffects[] = {{11, 11}, {19, 20}};
+    const twosf::rip::DseStreamKind kinds[] = {
+        {.format = "str/%03u.SAD", .first = 10, .last = 20, .effects = kEffects}};
+    DseCode code;
+    code.start = twosf::rip::DseStartKind::kCalls;
+    code.streams = kinds;
+
+    std::string found;
+    for (const twosf::rip::DseStream& each : twosf::rip::DseStreams(rom, code))
+    {
+        found += std::to_string(each.number) + (each.effect ? " effect " : " music ");
+    }
+
+    Check(found == "10 music 12 music 11 effect 20 effect ", "the streams, with their effects marked: " + found);
+}
+
+// A kind of streams started by the game's calls whose format has no number lists the streams by name: every stream in
+// its folder, named by the kind's prefix and the file's name without the extension. A file elsewhere, a file with no
+// stream's header and a name too long for the stub aren't streams of the kind.
+void TestStreamsByName()
+{
+    const std::vector<uint8_t> stream = twosf::testing::SadlFile(0xB4, 2, 2, std::vector<uint8_t>(16, 0x80), false);
+    ntdlib::testing::nds_files::Image spec;
+    spec.files = {{"str/jingle/SJ01.SAD", stream},
+                  {"str/jingle/SJ02.SAD", std::vector<uint8_t>(0x80, 0)},
+                  {"str/jingle/SJ_NAME_THAT_IS_LONG.SAD", stream},
+                  {"str/bgm/M01.SAD", stream}};
+    const std::vector<uint8_t> image = ntdlib::testing::nds_files::BuildImage(spec).first;
+    const ntdlib::ntr::Rom rom = ntdlib::ntr::Rom::Parse(image);
+    const twosf::rip::DseStreamKind kinds[] = {{.format = "str/jingle/", .name_prefix = "jingle/"}};
+    DseCode code;
+    code.start = twosf::rip::DseStartKind::kCalls;
+    code.streams = kinds;
+
+    std::string found;
+    for (const twosf::rip::DseStream& each : twosf::rip::DseStreams(rom, code))
+    {
+        found += each.name + " " + each.label + " " + each.path + "; ";
+    }
+
+    Check(found == "jingle/SJ01 SJ01 str/jingle/SJ01.SAD; ", "the streams by name: " + found);
+}
+
+// DseDriverRoutines lists the sleep, DSE's four routines and the setter of a song. A driver that loads no songs gives
+// all four as 0, and the list leaves them out. A game with a song loader gives the loader's routines and its read of a
+// file in place of the load of a song.
+void TestDriverRoutines()
+{
+    DseCode code;
+    code.sleep = 0x02000100;
+    code.load_bank = 0x02000200;
+    code.load_song = 0x02000300;
+    code.start_song = 0x02000400;
+    code.stop_song = 0x02000500;
+    code.set_song = 0x02000600;
+    DseCode no_songs;
+    no_songs.sleep = 0x02000100;
+    DseCode loader = code;
+    loader.load_song = 0;
+    loader.song_loader = {.check_header = 0x02000700,
+                          .error = 0x02000800,
+                          .allocate = 0x02000900,
+                          .initialise = 0x02000A00,
+                          .read_file = 0x02000B00,
+                          .place = 0x02000C00};
+
+    Check(twosf::rip::DseDriverRoutines(code) ==
+              std::vector<uint32_t>{0x02000100, 0x02000200, 0x02000300, 0x02000400, 0x02000500, 0x02000600},
+          "a driver's routines");
+    Check(twosf::rip::DseDriverRoutines(no_songs) == std::vector<uint32_t>{0x02000100}, "a driver with no songs");
+    Check(twosf::rip::DseDriverRoutines(loader) == std::vector<uint32_t>{0x02000100, 0x02000200, 0x02000400, 0x02000500,
+                                                                         0x02000700, 0x02000800, 0x02000900, 0x02000A00,
+                                                                         0x02000B00, 0x02000600},
+          "a driver with a song loader");
+}
+
 } // namespace
 
 int main()
@@ -737,6 +826,9 @@ int main()
     TestStartVolume();
     TestChangeVolume();
     TestStop();
+    TestStreamEffects();
+    TestStreamsByName();
+    TestDriverRoutines();
 
     return xsflib::testing::Summary("dse_set");
 }

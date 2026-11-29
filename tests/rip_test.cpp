@@ -34,12 +34,12 @@ namespace arm = ntdlib::arm;
 
 using twosf::rip::UniversomoProfile;
 using twosf::testing::kBase;
+using twosf::testing::kReturn;
 using twosf::testing::kStack;
 using twosf::testing::Memory;
 using xsflib::testing::Check;
 
-// bx lr, and mov r0, #0.
-constexpr uint32_t kReturn = 0xE12FFF1E;
+// mov r0, #0.
 constexpr uint32_t kZero = 0xE3A00000;
 
 // A profile whose routines are in the test's memory. Each one returns at once. The reply returns 0.
@@ -47,8 +47,8 @@ UniversomoProfile TestProfile()
 {
     UniversomoProfile profile;
     profile.engine = kBase + 0x8000;
-    profile.main_loop.address = kBase + 0x1000;
-    profile.main_loop_size = 0x2B0;
+    profile.game.main_loop.address = kBase + 0x1000;
+    profile.game.main_loop_size = 0x2B0;
     profile.load.address = kBase + 0x100;
     profile.start.address = kBase + 0x110;
     profile.update.address = kBase + 0x120;
@@ -86,12 +86,13 @@ Calls RunStub(const UniversomoProfile& profile, uint32_t song, uint32_t loop)
     xsflib::StoreLe32(memory.At(profile.receive_reply.address), kZero);
     xsflib::StoreLe32(memory.At(profile.receive_reply.address + 4), kReturn);
     const twosf::rip::Stub stub = twosf::rip::BuildStub(profile);
-    std::memcpy(memory.At(profile.main_loop.address), stub.bytes.data(), stub.bytes.size());
-    xsflib::StoreLe32(memory.At(profile.main_loop.address + stub.song_offset), song);
-    xsflib::StoreLe32(memory.At(profile.main_loop.address + stub.loop_offset), loop);
+    const uint32_t data = profile.game.main_loop.address + stub.data_offset;
+    std::memcpy(memory.At(profile.game.main_loop.address), stub.bytes.data(), stub.bytes.size());
+    xsflib::StoreLe32(memory.At(data + twosf::rip::kSongField), song);
+    xsflib::StoreLe32(memory.At(data + twosf::rip::kLoopField), loop);
 
     arm::Cpu cpu(memory, arm::Architecture::kArmV5TE);
-    cpu.Jump(profile.main_loop.address, arm::Mode::kSystem);
+    cpu.Jump(profile.game.main_loop.address, arm::Mode::kSystem);
     cpu.SetReg(13, kStack);
     Calls calls;
     const auto run_to = [&cpu](uint32_t address)
@@ -144,18 +145,18 @@ void TestStubWords()
 
     const twosf::rip::Stub stub = twosf::rip::BuildStub(profile);
 
-    Check(stub.bytes.size() <= profile.main_loop_size, "the stub fits in the main loop");
-    Check(stub.loop_offset == stub.song_offset + 4, "the loop flag follows the song's number");
-    Check(xsflib::LoadLe32(stub.bytes.data() + stub.song_offset) == 0, "the stub's song is 0 until a mini sets it");
-    Check(xsflib::LoadLe32(stub.bytes.data() + stub.loop_offset) == 1, "the stub's songs loop");
+    Check(stub.bytes.size() <= profile.game.main_loop_size, "the stub fits in the main loop");
+    Check(xsflib::LoadLe32(stub.bytes.data() + stub.data_offset + twosf::rip::kSongField) == 0,
+          "the stub's song is 0 until a mini sets it");
+    Check(xsflib::LoadLe32(stub.bytes.data() + stub.data_offset + twosf::rip::kLoopField) == 1,
+          "the stub's songs loop");
 }
 
 void TestMiniBlocks()
 {
     twosf::rip::SetImage set;
     set.image.assign(0x100, 0xAA);
-    set.song_word = 0x40;
-    set.loop_word = 0x44;
+    set.data = 0x40;
 
     const twosf::Block music = twosf::rip::MiniBlock(set, 81, true);
     const twosf::Block effect = twosf::rip::MiniBlock(set, 12, false);
@@ -234,14 +235,13 @@ twosf::rip::SetImage SetWithBackup(UniversomoProfile& profile)
     a.Word(0);
     a.Word(0);
     profile.engine = kEngine;
-    profile.main_loop.address = a.Address(main_loop);
+    profile.game.main_loop.address = a.Address(main_loop);
     profile.update.address = a.Address(update);
 
     twosf::rip::SetImage set;
     set.image = twosf::testing::ImageWithArm9(a.Finish());
     const uint32_t arm9_offset = xsflib::LoadLe32(&set.image[0x20]);
-    set.song_word = arm9_offset + (kWords - twosf::testing::kArm9Base);
-    set.loop_word = set.song_word + 4;
+    set.data = arm9_offset + (kWords - twosf::testing::kArm9Base);
 
     return set;
 }
@@ -254,8 +254,8 @@ void TestBackup()
     const twosf::rip::SetImage set = SetWithBackup(profile);
     const ntdlib::ntr::Rom rom = ntdlib::ntr::Rom::Parse(set.image);
 
-    const twosf::rip::MainLoopBoot with = twosf::rip::BootToMainLoop(rom, profile, twosf::testing::TestBackup());
-    const twosf::rip::MainLoopBoot without = twosf::rip::BootToMainLoop(rom, profile, {});
+    const twosf::rip::MainLoopBoot with = twosf::rip::BootToMainLoop(rom, profile.game, twosf::testing::TestBackup());
+    const twosf::rip::MainLoopBoot without = twosf::rip::BootToMainLoop(rom, profile.game, {});
     bool ticks_with = true;
     try
     {

@@ -3,6 +3,7 @@
 #include "rip/boots.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <string>
@@ -158,12 +159,17 @@ bool LetsStubRun(const HookBoot& boot)
     return boot.reached && (mode == kSystemMode || mode == kUserMode) && (boot.cpsr & kIrqDisabled) == 0;
 }
 
+std::array<std::pair<uint32_t, uint32_t>, 2> FileTableRanges(const ntr::RomHeader& header)
+{
+    return {{{header.fnt_offset, header.fnt_offset + header.fnt_size},
+             {header.fat_offset, header.fat_offset + header.fat_size}}};
+}
+
 std::vector<std::pair<uint32_t, uint32_t>> KeptRanges(const ntr::Rom& rom,
                                                       const std::map<uint32_t, FileRanges>& partial)
 {
-    const ntr::RomHeader& header = rom.Header();
-    std::vector<std::pair<uint32_t, uint32_t>> kept = {{header.fnt_offset, header.fnt_offset + header.fnt_size},
-                                                       {header.fat_offset, header.fat_offset + header.fat_size}};
+    const std::array tables = FileTableRanges(rom.Header());
+    std::vector<std::pair<uint32_t, uint32_t>> kept(tables.begin(), tables.end());
     for (const ntr::RomFile& file : rom.Files())
     {
         if (const auto ranges = partial.find(file.id); ranges != partial.end())
@@ -234,7 +240,7 @@ std::vector<uint8_t> PatchedImage(const ntr::Rom& rom, std::span<const GamePatch
 
 std::string BootName(const ntr::BackupMemory& backup)
 {
-    if (backup.address_bytes == 0)
+    if (NoBackupMemory(backup))
     {
         return "with no backup memory";
     }
@@ -247,7 +253,7 @@ std::string BootName(const ntr::BackupMemory& backup)
 
 std::string OnBoot(const ntr::BackupMemory& backup)
 {
-    return backup.address_bytes == 0 ? "" : " (the boot " + BootName(backup) + ")";
+    return NoBackupMemory(backup) ? "" : " (the boot " + BootName(backup) + ")";
 }
 
 std::vector<ntr::BackupMemory> BackupsOf(std::span<const SetBoot> boots)

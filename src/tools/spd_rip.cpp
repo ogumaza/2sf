@@ -21,7 +21,6 @@
 #include "ntdlib/spd/player.h"
 #include "ntdlib/spd/profile.h"
 #include "ntdlib/spd/song.h"
-#include "xsflib/cli/length_analysis.h"
 #include "xsflib/rip/length.h"
 
 #include "rip/boots.h"
@@ -271,19 +270,10 @@ std::size_t RunMinis(const rip::SpdCode& code, const rip::SpdSet& set, std::span
 
         return true;
     };
-    xsflib::cli::AnalysisSettings analysis;
-    analysis.progress = "ran";
-    xsflib::cli::AnalyzeLengths(jobs, threads, analyze, analysis);
-
-    return ReportFailures(jobs);
+    return RunMiniJobs(jobs, threads, analyze);
 }
 
 } // namespace
-
-bool IsSpdGame(const ntr::Rom& rom)
-{
-    return rip::ListsSpdGame(rom.Header().game_code);
-}
 
 int RipSpd(const std::string& input, const ntr::Rom& rom, const xsflib::cli::RipOptions& o, bool effects,
            xsflib::cli::FileNameRegistries& names)
@@ -292,13 +282,13 @@ int RipSpd(const std::string& input, const ntr::Rom& rom, const xsflib::cli::Rip
     const std::optional<rip::SpdCode> code = rip::FindSpdCode(rom, error);
     if (!code)
     {
-        return Refuse(input, "2sfrip can't rip this game: " + error);
+        return RefuseGame(input, error);
     }
 
     const std::optional<spd::DriverInfo> info = spd::FindDriver(rom);
     if (!info)
     {
-        return Refuse(input, "2sfrip can't rip this game: it has no sound data of Nintendo SPD's driver");
+        return RefuseGame(input, "it has no sound data of Nintendo SPD's driver");
     }
 
     SoundData data{.info = *info, .bytes = spd::SoundData(rom, *info)};
@@ -346,15 +336,15 @@ int RipSpd(const std::string& input, const ntr::Rom& rom, const xsflib::cli::Rip
         MakeHookLibrary(rom, code->hook, {data.info.file_id}, image_of, kStartLimitSeconds, error);
     if (!library)
     {
-        return Refuse(input, "2sfrip can't rip this game: " + error);
+        return RefuseGame(input, error);
     }
     const rip::SpdSet set = rip::MakeSpdSet(rom, *code, stub, rip::WholeFiles(rom, library->files));
 
     const std::size_t failed = RunMinis(*code, set, library->boots, data, o.jobs, jobs);
     if (failed > 0)
     {
-        return Refuse(input, "2sfrip can't rip this game: " + std::to_string(failed) + " of " +
-                                 std::to_string(jobs.size()) + " minis don't play their sound on the DS");
+        return RefuseGame(input, std::to_string(failed) + " of " + std::to_string(jobs.size()) +
+                                     " minis don't play their sound on the DS");
     }
 
     // A sound that the model never hears gets no mini.

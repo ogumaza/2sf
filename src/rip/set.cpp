@@ -21,6 +21,8 @@
 #include "seqlib/file_name.h"
 #include "xsflib/bytes.h"
 
+#include "rip/boots.h"
+
 namespace twosf::rip
 {
 
@@ -91,9 +93,153 @@ bool EndsWith(const std::string& text, std::string_view suffix)
 
 } // namespace
 
+MainLoopBoot BootToMainLoop(const ntdlib::ntr::Rom& rom, const MainLoopGame& game,
+                            const ntdlib::ntr::BackupMemory& backup)
+{
+    MainLoopBoot boot;
+    const auto machine = std::make_unique<ntdlib::ntr::Machine>(rom, backup);
+    machine->on_card_read = [&](uint32_t address, uint32_t bytes)
+    {
+        for (const uint32_t id : rom.FilesIn(address, address + bytes))
+        {
+            boot.files.insert(id);
+        }
+    };
+    machine->Arm9().SetStopAddress(game.main_loop.address);
+
+    std::vector<ntdlib::ntr::SoundOutput> sound;
+    boot.reached = machine->Run(kBootLimitSeconds * ntdlib::ntr::kSystemClockHz, sound);
+    boot.clock = machine->Clock();
+
+    return boot;
+}
+
+std::optional<SetImage> MakeSetImage(const ntdlib::ntr::Rom& rom, const MainLoopGame& game, const Stub& stub,
+                                     const std::set<uint32_t>& boot_files, std::string& error)
+{
+    const ntdlib::ntr::RomHeader& header = rom.Header();
+    if (stub.bytes.size() > game.main_loop_size)
+    {
+        error = "the stub takes " + std::to_string(stub.bytes.size()) + " bytes, and the main loop has " +
+                std::to_string(game.main_loop_size);
+        return std::nullopt;
+    }
+
+    if (game.main_loop.address < header.arm9.ram_address ||
+        game.main_loop.address - header.arm9.ram_address + stub.bytes.size() > header.arm9.size)
+    {
+        error = "the stub ends past the ARM9 binary";
+        return std::nullopt;
+    }
+
+    // The header, the binaries, the file system's tables, the files that the music reads and the boot's files.
+    SetImage set;
+    set.image.assign(std::min<std::size_t>(header.used_size, rom.Image().size()), 0);
+    bool kept = Keep(rom, 0, header.header_size, set.image) &&
+                Keep(rom, header.arm9.rom_offset, header.arm9.size, set.image) &&
+                Keep(rom, header.arm7.rom_offset, header.arm7.size, set.image) &&
+                Keep(rom, header.fnt_offset, header.fnt_size, set.image) &&
+                Keep(rom, header.fat_offset, header.fat_size, set.image) &&
+                Keep(rom, header.arm9_overlay_offset, header.arm9_overlay_size, set.image) &&
+                Keep(rom, header.arm7_overlay_offset, header.arm7_overlay_size, set.image);
+    for (const ntdlib::ntr::RomFile& file : rom.Files())
+    {
+        const bool music = std::any_of(game.kept_suffixes.begin(), game.kept_suffixes.end(),
+                                       [&file](std::string_view suffix) { return EndsWith("/" + file.path, suffix); });
+        // An overlay is a file without a path. The code may load one before the music plays.
+        if (music || file.path.empty() || boot_files.contains(file.id))
+        {
+            kept = kept && Keep(rom, file.start, file.end - file.start, set.image);
+        }
+    }
+
+    if (!kept)
+    {
+        error = "a part of the image that the music reads lies past the cartridge's used size";
+        return std::nullopt;
+    }
+
+    // The stub over the main loop, and a return at the start of the skipped routine.
+    const auto image_offset = [&header](uint32_t address)
+    {
+        return header.arm9.rom_offset + (address - header.arm9.ram_address);
+    };
+    const uint32_t stub_at = image_offset(game.main_loop.address);
+    std::copy(stub.bytes.begin(), stub.bytes.end(), set.image.begin() + stub_at);
+    if (game.skipped.address != 0)
+    {
+        xsflib::StoreLe32(set.image.data() + image_offset(game.skipped.address), kReturn);
+    }
+    set.data = stub_at + stub.data_offset;
+
+    return set;
+}
+
+std::optional<MainLoopSet> MakeMainLoopSet(const ntdlib::ntr::Rom& rom, const MainLoopGame& game, const Stub& stub,
+                                           std::string& error)
+{
+    const std::optional<SetImage> whole = MakeSetImage(rom, game, stub, EveryFile(rom), error);
+    if (!whole)
+    {
+        return std::nullopt;
+    }
+
+    const ntdlib::ntr::Rom whole_rom = ntdlib::ntr::Rom::Parse(whole->image);
+    MainLoopSet made;
+    made.backups = BootBackups(rom.Header().game_code);
+    std::vector<MainLoopBoot> boots;
+    std::set<uint32_t> boot_files;
+    for (const ntdlib::ntr::BackupMemory& backup : made.backups)
+    {
+        const auto boot_whole = [&]
+        {
+            return BootToMainLoop(whole_rom, game, backup);
+        };
+        const MainLoopBoot& boot = boots.emplace_back(RunOnBoot(backup, boot_whole));
+        if (!boot.reached)
+        {
+            error = "the boot doesn't reach the main loop within 10 seconds" + OnBoot(backup);
+            return std::nullopt;
+        }
+        boot_files.insert(boot.files.begin(), boot.files.end());
+    }
+
+    std::optional<SetImage> set = MakeSetImage(rom, game, stub, boot_files, error);
+    if (!set)
+    {
+        return std::nullopt;
+    }
+
+    const ntdlib::ntr::Rom set_rom = ntdlib::ntr::Rom::Parse(set->image);
+    std::vector<MainLoopBoot> set_boots;
+    for (const ntdlib::ntr::BackupMemory& backup : made.backups)
+    {
+        const auto boot_set = [&]
+        {
+            return BootToMainLoop(set_rom, game, backup);
+        };
+        set_boots.push_back(RunOnBoot(backup, boot_set));
+    }
+
+    if (const std::optional<std::size_t> unlike = DifferentBoot(boots, set_boots))
+    {
+        error = "the library's boot differs from the game's at the main loop" + OnBoot(made.backups[*unlike]);
+        return std::nullopt;
+    }
+
+    made.set = std::move(*set);
+
+    return made;
+}
+
+std::string FileTitle(const std::string& title)
+{
+    return seqlib::SafeFileName(title, {.trailing = seqlib::TrailingRule::kRemoveAll});
+}
+
 Stub BuildStub(const UniversomoProfile& profile)
 {
-    arm::ArmAssembler a(profile.main_loop.address);
+    arm::ArmAssembler a(profile.game.main_loop.address);
     const int path = a.NewLabel();
     const int extension = a.NewLabel();
     const int song = a.NewLabel();
@@ -176,108 +322,25 @@ Stub BuildStub(const UniversomoProfile& profile)
     a.Word(1);
 
     Stub stub;
-    stub.song_offset = a.Address(song) - profile.main_loop.address;
-    stub.loop_offset = a.Address(loop) - profile.main_loop.address;
+    stub.data_offset = a.Address(song) - profile.game.main_loop.address;
     stub.bytes = a.Finish();
-
-    return stub;
-}
-
-MainLoopBoot BootToMainLoop(const ntdlib::ntr::Rom& rom, const UniversomoProfile& profile,
-                            const ntdlib::ntr::BackupMemory& backup)
-{
-    MainLoopBoot boot;
-    const auto machine = std::make_unique<ntdlib::ntr::Machine>(rom, backup);
-    machine->on_card_read = [&](uint32_t address, uint32_t bytes)
-    {
-        for (const uint32_t id : rom.FilesIn(address, address + bytes))
-        {
-            boot.files.insert(id);
-        }
-    };
-    machine->Arm9().SetStopAddress(profile.main_loop.address);
-
-    std::vector<ntdlib::ntr::SoundOutput> sound;
-    boot.reached = machine->Run(kBootLimitSeconds * ntdlib::ntr::kSystemClockHz, sound);
-    boot.clock = machine->Clock();
-
-    return boot;
-}
-
-std::optional<SetImage> MakeSetImage(const ntdlib::ntr::Rom& rom, const UniversomoProfile& profile,
-                                     const std::set<uint32_t>& boot_files, std::string& error)
-{
-    const ntdlib::ntr::RomHeader& header = rom.Header();
-    const Stub stub = BuildStub(profile);
-    if (stub.bytes.size() > profile.main_loop_size)
-    {
-        error = "the stub takes " + std::to_string(stub.bytes.size()) + " bytes, and the main loop has " +
-                std::to_string(profile.main_loop_size);
-        return std::nullopt;
-    }
-
-    if (profile.main_loop.address < header.arm9.ram_address ||
-        profile.main_loop.address - header.arm9.ram_address + stub.bytes.size() > header.arm9.size)
-    {
-        error = "the stub ends past the ARM9 binary";
-        return std::nullopt;
-    }
-
-    // The header, the binaries, the file system's tables, the files that the music reads and the boot's files.
-    SetImage set;
-    set.image.assign(std::min<std::size_t>(header.used_size, rom.Image().size()), 0);
-    bool kept = Keep(rom, 0, header.header_size, set.image) &&
-                Keep(rom, header.arm9.rom_offset, header.arm9.size, set.image) &&
-                Keep(rom, header.arm7.rom_offset, header.arm7.size, set.image) &&
-                Keep(rom, header.fnt_offset, header.fnt_size, set.image) &&
-                Keep(rom, header.fat_offset, header.fat_size, set.image) &&
-                Keep(rom, header.arm9_overlay_offset, header.arm9_overlay_size, set.image) &&
-                Keep(rom, header.arm7_overlay_offset, header.arm7_overlay_size, set.image);
-    for (const ntdlib::ntr::RomFile& file : rom.Files())
-    {
-        const bool music = std::any_of(profile.kept_suffixes.begin(), profile.kept_suffixes.end(),
-                                       [&file](std::string_view suffix) { return EndsWith("/" + file.path, suffix); });
-        // An overlay is a file without a path. The code may load one before the music plays.
-        if (music || file.path.empty() || boot_files.contains(file.id))
-        {
-            kept = kept && Keep(rom, file.start, file.end - file.start, set.image);
-        }
-    }
-
-    if (!kept)
-    {
-        error = "a part of the image that the music reads lies past the cartridge's used size";
-        return std::nullopt;
-    }
-
-    // The stub over the main loop, and a return at the start of the skipped routine.
-    const auto image_offset = [&header](uint32_t address)
-    {
-        return header.arm9.rom_offset + (address - header.arm9.ram_address);
-    };
-    const uint32_t stub_at = image_offset(profile.main_loop.address);
-    std::copy(stub.bytes.begin(), stub.bytes.end(), set.image.begin() + stub_at);
-    xsflib::StoreLe32(set.image.data() + image_offset(profile.skipped.address), kReturn);
-    set.song_word = stub_at + stub.song_offset;
-    set.loop_word = stub_at + stub.loop_offset;
-
-    return set;
-}
-
-void SetSong(SetImage& set, uint32_t song, bool loops)
-{
-    xsflib::StoreLe32(set.image.data() + set.song_word, song);
-    xsflib::StoreLe32(set.image.data() + set.loop_word, loops ? 1 : 0);
-}
-
-Block MiniBlock(const SetImage& set, uint32_t song, bool loops)
-{
-    if (set.loop_word != set.song_word + 4)
+    if (a.Address(loop) != a.Address(song) + kLoopField)
     {
         throw std::logic_error("the stub's loop flag doesn't follow the song's number");
     }
 
-    Block block{set.song_word, {}};
+    return stub;
+}
+
+void SetSong(SetImage& set, uint32_t song, bool loops)
+{
+    xsflib::StoreLe32(set.image.data() + set.data + kSongField, song);
+    xsflib::StoreLe32(set.image.data() + set.data + kLoopField, loops ? 1 : 0);
+}
+
+Block MiniBlock(const SetImage& set, uint32_t song, bool loops)
+{
+    Block block{set.data + kSongField, {}};
     xsflib::AppendLe32(block.data, song);
     if (!loops)
     {
@@ -285,11 +348,6 @@ Block MiniBlock(const SetImage& set, uint32_t song, bool loops)
     }
 
     return block;
-}
-
-std::string FileTitle(const std::string& title)
-{
-    return seqlib::SafeFileName(title, {.trailing = seqlib::TrailingRule::kRemoveAll});
 }
 
 double FirstTickMs(const SetImage& set, const UniversomoProfile& profile, uint32_t song, bool loops,
@@ -315,7 +373,7 @@ double FirstTickMs(const SetImage& set, const UniversomoProfile& profile, uint32
         throw std::runtime_error("the driver has loaded no song by its first update");
     }
 
-    return static_cast<double>(machine->Clock()) * 1000.0 / ntdlib::ntr::kSystemClockHz;
+    return ClockMs(machine->Clock());
 }
 
 } // namespace twosf::rip

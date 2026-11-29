@@ -18,6 +18,9 @@ constexpr uint32_t kBase = 0x02000000;
 constexpr uint32_t kMemorySize = 0x10000;
 constexpr uint32_t kStack = kBase + 0xF000;
 
+// bx lr: the instruction of a test's routine that returns at once.
+constexpr uint32_t kReturn = 0xE12FFF1E;
+
 // 64 KiB of memory at kBase. Every other address reads as 0 and ignores writes.
 class Memory : public ntdlib::arm::Bus
 {

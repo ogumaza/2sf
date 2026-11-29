@@ -2,10 +2,13 @@
 
 #include "tools/set_files.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <functional>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -30,6 +33,7 @@ namespace fs = std::filesystem;
 
 constexpr char kPlaylist[] = "!playlist.m3u";
 constexpr char kToolName[] = "2sfrip";
+constexpr char kTxtpExtension[] = ".txtp";
 
 // The tags of every mini: the options', and the image's name for a game that no option names.
 xsflib::psf::Tags CommonTags(const std::string& input, const xsflib::cli::RipOptions& o)
@@ -72,7 +76,7 @@ std::optional<std::vector<std::string>> WriteSecondLibraries(std::span<const Sec
 }
 
 // A mini for xsflib::cli::WriteMinis: its number in the set, its title, its timing, its block, and the names of the
-// libraries that it loads.
+// libraries that it loads: the set's, then the others in order.
 struct MiniJob
 {
     uint32_t index = 0;
@@ -80,12 +84,12 @@ struct MiniJob
     const xsflib::rip::Timing* timing = nullptr;
     const Block* block = nullptr;
     std::string library;
-    std::optional<std::string> second_library;
+    std::vector<std::string> later_libraries;
 };
 
 // Writes the minis and the playlist into `out_dir` with xsflib::cli::WriteMinis, named "NN Title" in the order of
-// `minis` by `names`. Each mini names the library of the same index in `library_of`. A mini with a second library names
-// it from `libraries`, by its index. Returns 1 if a file can't be written, or 0.
+// `minis` by `names`. Each mini names the library of the same index in `library_of`, then its other libraries from
+// `libraries`, by their indices, as `_lib2` and on. Returns 1 if a file can't be written, or 0.
 int WriteMinis(std::span<const MiniSpec> minis, std::span<const std::string> library_of,
                const std::vector<std::string>& libraries, const xsflib::psf::Tags& common,
                xsflib::rip::FileNames& names, const fs::path& out_dir)
@@ -100,9 +104,9 @@ int WriteMinis(std::span<const MiniSpec> minis, std::span<const std::string> lib
         job.timing = mini.timing ? &*mini.timing : nullptr;
         job.block = &mini.block;
         job.library = library_of[i];
-        if (mini.library)
+        for (const std::size_t library : mini.libraries)
         {
-            job.second_library = libraries.at(*mini.library);
+            job.later_libraries.push_back(libraries.at(library));
         }
     }
 
@@ -112,10 +116,11 @@ int WriteMinis(std::span<const MiniSpec> minis, std::span<const std::string> lib
     settings.paths = &paths;
     const auto build = [](const MiniJob& job, xsflib::psf::Tags& tags)
     {
+        // _lib2 is the first library after the set's.
         tags["_lib"] = job.library;
-        if (job.second_library)
+        for (std::size_t i = 0; i < job.later_libraries.size(); i++)
         {
-            tags["_lib2"] = *job.second_library;
+            tags["_lib" + std::to_string(i + 2)] = job.later_libraries[i];
         }
 
         return WriteTwosf(*job.block, tags);
@@ -141,29 +146,90 @@ int WriteMinis(std::span<const MiniSpec> minis, std::span<const std::string> lib
     return 0;
 }
 
-// Writes `files` into `out_dir`, each named after its title with its extension. The names come from the registry of the
-// extension in `names` (xsflib::cli::NamesIn). The rips into one folder share it. Returns 1 if a file can't be written,
-// or 0.
-int WriteGameFiles(std::span<const GameFile> files, xsflib::cli::FileNameRegistries& names, const fs::path& out_dir)
+// Writes `bytes` into `out_dir` under a name from the registry of `extension` in `names` (xsflib::cli::NamesIn), after
+// `title`. The rips into one folder share the registry. Returns the name, or nothing after printing an error.
+std::optional<std::string> WriteBesideSet(const std::string& title, const std::string& extension,
+                                          std::span<const uint8_t> bytes, xsflib::cli::FileNameRegistries& names,
+                                          const fs::path& out_dir)
 {
+    const std::string name =
+        xsflib::cli::NamesIn(names, out_dir, extension).LibraryIn(out_dir, rip::FileTitle(title), bytes);
+    if (!xsflib::rip::WriteFile(out_dir / xsflib::PathFromUtf8(name), std::vector<uint8_t>(bytes.begin(), bytes.end())))
+    {
+        std::fprintf(stderr, "error: can't write %s\n", name.c_str());
+        return std::nullopt;
+    }
+
+    std::fprintf(stderr, "%s\n", name.c_str());
+
+    return name;
+}
+
+// Writes `files` into `out_dir`, each named after its title with its extension, then a .txtp file for each of `chains`
+// (TxtpText) with the names of its files. Returns 1 if a file can't be written, or 0.
+int WriteGameFiles(std::span<const GameFile> files, std::span<const GameChain> chains,
+                   xsflib::cli::FileNameRegistries& names, const fs::path& out_dir)
+{
+    std::vector<std::string> written;
     for (const GameFile& file : files)
     {
-        const std::string name = xsflib::cli::NamesIn(names, out_dir, file.extension)
-                                     .LibraryIn(out_dir, rip::FileTitle(file.title), file.bytes);
-        if (!xsflib::rip::WriteFile(out_dir / xsflib::PathFromUtf8(name),
-                                    std::vector<uint8_t>(file.bytes.begin(), file.bytes.end())))
+        const std::optional<std::string> name = WriteBesideSet(file.title, file.extension, file.bytes, names, out_dir);
+        if (!name)
         {
-            std::fprintf(stderr, "error: can't write %s\n", name.c_str());
             return 1;
         }
+        written.push_back(*name);
+    }
 
-        std::fprintf(stderr, "%s\n", name.c_str());
+    for (const GameChain& chain : chains)
+    {
+        std::vector<std::string> order;
+        for (const std::size_t file : chain.files)
+        {
+            order.push_back(written.at(file));
+        }
+
+        const std::string text = TxtpText(order, chain.loop_entry);
+        const std::vector<uint8_t> bytes(text.begin(), text.end());
+        if (!WriteBesideSet(chain.title, kTxtpExtension, bytes, names, out_dir))
+        {
+            return 1;
+        }
     }
 
     return 0;
 }
 
 } // namespace
+
+void AddFileLibrary(std::vector<SecondLibrary>& libraries, std::map<uint32_t, std::size_t>& files, uint32_t file,
+                    MiniSpec& mini, const std::function<SecondLibrary()>& make)
+{
+    auto [found, added] = files.try_emplace(file, libraries.size());
+    if (added)
+    {
+        libraries.push_back(make());
+    }
+    if (std::ranges::find(mini.libraries, found->second) == mini.libraries.end())
+    {
+        mini.libraries.push_back(found->second);
+    }
+}
+
+std::string TxtpText(std::span<const std::string> names, std::optional<std::size_t> loop_entry)
+{
+    std::string text;
+    for (const std::string& name : names)
+    {
+        text += name + "\n";
+    }
+    if (loop_entry)
+    {
+        text += "loop_start_segment = " + std::to_string(*loop_entry + 1) + "\n";
+    }
+
+    return text;
+}
 
 int WriteSet(const std::string& input, const ntdlib::ntr::Rom& rom, const std::vector<uint8_t>& image,
              const SetParts& parts, const xsflib::cli::RipOptions& o, xsflib::cli::FileNameRegistries& names)
@@ -201,9 +267,9 @@ int WriteSet(const std::string& input, const ntdlib::ntr::Rom& rom, const std::v
         libraries.insert(libraries.end(), second->begin(), second->end());
         for (MiniSpec mini : its_minis)
         {
-            if (mini.library)
+            for (std::size_t& library : mini.libraries)
             {
-                *mini.library += first;
+                library += first;
             }
             minis.push_back(std::move(mini));
         }
@@ -237,7 +303,7 @@ int WriteSet(const std::string& input, const ntdlib::ntr::Rom& rom, const std::v
         return 1;
     }
 
-    if (WriteGameFiles(parts.files, names, out_dir) != 0)
+    if (WriteGameFiles(parts.files, parts.chains, names, out_dir) != 0)
     {
         return 1;
     }

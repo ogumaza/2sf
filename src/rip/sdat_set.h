@@ -237,7 +237,7 @@ struct SdatCode
     uint32_t start_block = 0;
 };
 
-// The game's sound archive: the file of the image that holds it at its start, with sequences.
+// The game's sound archive: the file of the image that holds it at its start, with sequences or streams.
 struct SoundArchive
 {
     uint32_t file_id = 0;
@@ -257,12 +257,18 @@ struct SoundArchive
 // search doesn't give exactly one update, and outside the table of games one start, one load and one wait, when it
 // finds no start-up decompressor, when the update or the decompressor is outside the binary's static part, when the
 // update's first instruction can't run elsewhere (Relocatable, RelocatableThumb), or when the stub doesn't fit in the
-// decompressor's body.
-std::optional<SdatCode> FindSdatCode(const ntdlib::ntr::Rom& rom, std::string& error);
+// decompressor's body. Without `sequences`, for a set without sequences, such as a set of a sound archive with streams
+// alone (HasSequences), the search of the SDK's start and load doesn't count, and the code starts no sequence
+// (StartsSequences).
+std::optional<SdatCode> FindSdatCode(const ntdlib::ntr::Rom& rom, std::string& error, bool sequences = true);
 
 // Why the stub of a set of `code` doesn't fit in the start-up decompressor's body: the bytes of each, or nothing when
-// it fits. A game in the table of games is checked with its start blocks (SdatCode::start_block).
+// it fits. A game in the table of games is checked with its start blocks (SdatCode::start_block). Nothing for code that
+// starts no sequence (StartsSequences): its stubs are checked as they are built.
 std::optional<std::string> StubSizeProblem(const SdatCode& code);
+
+// Whether a set of the game can start a sequence: with the SDK's start, or with the game's starts (GameStart).
+bool StartsSequences(const SdatCode& code);
 
 // Whether a set of the game contains streams: its stub starts one with the calls of the game's stream manager
 // (GameStart::stream_calls) or with the SDK's start (SdatCode::stream_start).
@@ -309,9 +315,16 @@ uint32_t HookWord(const SdatCode& code);
 // and its header's CRC-16 again. Any other image is copied unchanged.
 std::vector<uint8_t> DsImage(const ntdlib::ntr::Rom& rom);
 
-// The first of `files`, file IDs of `rom`, that contains a sound archive at its start with at least one sequence.
-// Nothing when none does.
-std::optional<SoundArchive> FindSoundArchive(const ntdlib::ntr::Rom& rom, const std::set<uint32_t>& files);
+// Whether `archive` has a sequence outside the sequence archives.
+bool HasSequences(const ntdlib::sdat::Archive& archive);
+
+// The first of `files`, file IDs of `rom`, that contains a sound archive at its start with at least one sequence
+// (HasSequences), or else, unless `sequences_required`, the first with at least one stream. Nothing when none does.
+// n-Space's games keep their music as streams in an archive whose only sequences are sound effects in a sequence
+// archive. An image that has an archive with sequences requires one at the hook: a game that reads only an archive of
+// streams by then would give a set of the streams alone.
+std::optional<SoundArchive> FindSoundArchive(const ntdlib::ntr::Rom& rom, const std::set<uint32_t>& files,
+                                             bool sequences_required);
 
 // The sequences outside the sequence archives that count as music, by index: the music of ntdlib::ntr::rip::IsMusic for
 // the game with `game_code` in an archive with names. IsMusic counts the players named for music, the fields and the
@@ -401,12 +414,19 @@ HookState MergedHook(std::span<const HookState> boots);
 
 // Why the game's state at the hook doesn't let a stub run: no hook, no heap, an interrupt's mode or interrupts off.
 // Nothing when it does.
-std::optional<std::string> HookProblem(const HookState& hook);
+//
+// Without `heap_required`, for a set whose code starts no sequence (StartsSequences), a hook with no sound heap passes:
+// such a stub loads nothing into the heap.
+std::optional<std::string> HookProblem(const HookState& hook, bool heap_required = true);
 
 // Why a boot's state at the hook doesn't let the stub run with the sound heap `heap`, the heap of the game's boot with
 // no backup memory: a HookProblem, or the sound heap at another address. The stub contains that address. The rippers
 // check each boot of the game and of the full image with it. Nothing when the stub can run.
-std::optional<std::string> HookProblem(const HookState& hook, const std::optional<SoundHeap>& heap);
+//
+// Without `heap_required`, a hook with no heap passes where `heap` is empty too, and a heap must be at `heap`'s address
+// where both have one.
+std::optional<std::string> HookProblem(const HookState& hook, const std::optional<SoundHeap>& heap,
+                                       bool heap_required = true);
 
 // The IDs of the files of `archive` that the reads of `hook` reach. `archive` starts at `start` in the image.
 std::set<uint32_t> ArchiveFilesRead(const HookState& hook, uint32_t start, const ntdlib::sdat::Archive& archive);
@@ -478,12 +498,22 @@ struct SdatStub
 SdatStub BuildSdatStub(const SdatCode& code, uint32_t heap, uint32_t sound, SoundKind kind = SoundKind::kSequence,
                        std::optional<uint32_t> player = std::nullopt);
 
-// The stub at `code.stub` that calls `routine` with `argument` once, then runs the frames as BuildSdatStub's do. A mini
-// of such a stub is the whole stub. With `frame_routine`, each frame calls that routine of the game after the wait, in
-// place of the update. The game's routine calls the update, and the hook brings the call back to the stub. The stub
-// runs the update and returns.
-SdatStub BuildCallStub(const SdatCode& code, uint32_t routine, uint32_t argument,
-                       std::optional<uint32_t> frame_routine = std::nullopt);
+// A routine of the game that a stub calls once a frame after the wait (BuildCallStub), with `argument` in r0 where one
+// is given. Where `calls_update`, the game's routine calls the update itself, and the hook brings that call back to the
+// stub. Otherwise the stub calls the update after the routine, as the game's frame does.
+struct FrameRoutine
+{
+    uint32_t routine = 0;
+    std::optional<uint32_t> argument;
+    bool calls_update = true;
+};
+
+// The stub at `code.stub` that makes `call` once, as a table's list makes its calls, then runs the frames as
+// BuildSdatStub's do. A mini of such a stub is the whole stub. With `frame`, each frame calls that routine of the game
+// after the wait (FrameRoutine), in place of the update or before it. Where the game's routine calls the update, the
+// stub runs the update and returns to it. Throws std::logic_error for an argument other than a constant or a word: the
+// stub has no sound, archive or heap to pass.
+SdatStub BuildCallStub(const SdatCode& code, const StubCall& call, std::optional<FrameRoutine> frame = std::nullopt);
 
 // For a game in the table of games, the stub's start block for `sound`, whose record names `player`, in the state
 // `state` (GameState, or the sequence's state with no suffix when `state` is null): the calls of its list (the first
@@ -536,13 +566,13 @@ std::optional<ntdlib::ntr::snd::CommandList> SoundCommands(std::span<const uint8
 std::optional<std::string> Interference(ntdlib::ntr::snd::CommandId id);
 
 // Makes `machine`, the machine that runs `rom`, call `fail` for each card read from `hook_clock` on that reaches none
-// of the bytes that the set keeps: every file with bytes other than the sound archive, the file `archive_file`, the
-// archive's header and tables, and each of the archive's files with bytes but the files `left_out`, and a DSi-only
-// image's hash tables. A file that the set reserves for a stream's library contains zeros in the set's image, and the
-// run of any other mini leaves it out. A DSi-only image keeps each file's place and zeroes the files that it leaves
-// out, but for their bytes in a sector of the digest that a kept file reaches. Such a file counts as left out when its
-// bytes in the sectors that no other file reaches are zeros. In a DSi-only image, each range widens to whole sectors of
-// the digest: the game reads and checks whole sectors.
+// of the bytes that the set keeps: the file name table and the FAT, every file with bytes other than the sound
+// archive, the file `archive_file`, the archive's header and tables, and each of the archive's files with bytes but the
+// files `left_out`, and a DSi-only image's hash tables. A file that the set reserves for a stream's library contains
+// zeros in the set's image, and the run of any other mini leaves it out. A DSi-only image keeps each file's place and
+// zeroes the files that it leaves out, but for their bytes in a sector of the digest that a kept file reaches. Such a
+// file counts as left out when its bytes in the sectors that no other file reaches are zeros. In a DSi-only image, each
+// range widens to whole sectors of the digest: the game reads and checks whole sectors.
 void GuardCardReads(ntdlib::ntr::Machine& machine, const ntdlib::ntr::Rom& rom, uint32_t archive_file,
                     const ntdlib::sdat::Archive& archive, const std::set<uint32_t>& left_out, uint64_t hook_clock,
                     std::function<void(std::string)> fail);

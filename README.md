@@ -6,10 +6,10 @@ file, a mini, that names the song to start. A 2SF player emulates the DS and run
 music plays as it does in the game.
 
 `2sfrip` is the ripper. It supports Beat City, the games that play their music with the sound archive player of
-Nintendo's SDK from a sound archive (SDAT), seventeen games on Procyon Studio's Digital Sound Elements (DSE), and Super
-Princess Peach on Nintendo SPD's sound driver. The games on DSE are the three Pokémon Mystery Dungeon: Explorers games,
-four Inazuma Eleven games, three Professor Layton games, three Shiren games, the three Luminous Arc games and Soma
-Bringer. More games and drivers will follow.
+Nintendo's SDK from a sound archive (SDAT), eighteen games on Procyon Studio's Digital Sound Elements (DSE), Super
+Princess Peach on Nintendo SPD's sound driver and M&M's Break 'Em on a DS build of Krawall. The games on DSE are the
+three Pokémon Mystery Dungeon: Explorers games, four Inazuma Eleven games, three Professor Layton games, three Shiren
+games, the three Luminous Arc games, Soma Bringer and Ni no Kuni. More games and drivers will follow.
 
 `2sfplay` plays the sets and renders them to WAV or FLAC files. The foobar2000 component, `foo_input_2sfplay`, and the
 XMPlay plugin, `xmp-2sfplay`, play them in those players. All three use the same player: a model of the DS with both
@@ -33,9 +33,10 @@ CPUs and the sound unit that runs the code of the game.
 | Inazuma Eleven 2: Kyoui no Shinryakusha: Fire | Japan (NTR-BEEJ), revision 1 | DSE | The music: 46 pieces, and 15 streams: the title's and the ending's music and 13 jingles |
 | Inazuma Eleven 3: Sekai e no Chousen!! Bomber | Japan (NTR-BEZJ) | DSE | The music: 59 pieces, and 16 streams: the title's and the ending's music and 14 jingles |
 | Inazuma Eleven 3: Sekai e no Chousen!! The Ogre | Japan (NTR-BOEJ) | DSE | The music: 77 pieces, and 16 streams: the title's and the ending's music and 14 jingles |
-| Professor Layton and the Diabolical Box | USA (NTR-YLTE) | DSE | The music: 15 pieces, and 24 streams: 5 pieces of music and 19 short pieces, among them a few sound effects |
+| Ni no Kuni: Shikkoku no Madoushi | Japan (NTR-B2KJ) | DSE | The music: 46 streams, 38 pieces and 8 jingles, then the 6 sequenced pieces that the game never plays |
+| Professor Layton and the Diabolical Box | USA (NTR-YLTE) | DSE | The music: 15 pieces, and 19 streams: 5 pieces of music and 14 short pieces. `--effects` adds 5 streamed sound effects |
 | Professor Layton and the Unwound Future | USA (NTR-C3JE) | DSE | The music: 28 pieces, and 31 streams: 3 pieces of music and 28 short pieces |
-| Professor Layton and the Last Specter | USA (NTR-BLFE) | DSE | The music: 23 pieces of the main game, 9 of London Life, and 83 streams: 3 pieces of music and 78 short pieces of the main game, among them a few sound effects, and 2 pieces of London Life |
+| Professor Layton and the Last Specter | USA (NTR-BLFE) | DSE | The music: 23 pieces of the main game, 9 of London Life, and 41 streams: 3 pieces of music and 36 short pieces of the main game, and 2 pieces of London Life. `--effects` adds 42 streamed sound effects of the main game |
 | Fushigi no Dungeon: Fuurai no Shiren DS 2: Sabaku no Majou | Japan (NTR-YWFJ) | DSE | The music: 41 pieces, three of them at two levels each, and 7 short pieces |
 | Fushigi no Dungeon: Fuurai no Shiren 4: Kami no Hitomi to Akuma no Heso | Japan (NTR-B4FJ) | DSE | The music: 72 pieces, three of them sounds of a jungle, and 12 short pieces |
 | Fushigi no Dungeon: Fuurai no Shiren 5: Fortune Tower to Unmei no Dice | Japan (NTR-B5FJ) | DSE | The music: 75 pieces, four of them sounds of a jungle and of wind, and 16 short pieces |
@@ -44,6 +45,7 @@ CPUs and the sound unit that runs the code of the game.
 | Luminous Arc 3: Eyes | Japan (NTR-BLUJ) | DSE | The music: 43 pieces |
 | Soma Bringer | Japan (NTR-YBSJ) | DSE | The music: 52 pieces |
 | Super Princess Peach | USA (NTR-ASPE) | Nintendo SPD's | The music: 96 sounds of the music player and two variants |
+| M&M's Break 'Em | USA (NTR-A2VE), revisions 0 and 1 | Krawall, a DS build | The music: 23 pieces |
 | Pokémon Black | USA (TWL-IRBO) | The SDK's sound archive player, through the game's music manager | The music: 240 minis, with a mini for each state of a field piece's tracks that the game sets, and the two pieces of its download-play program with the minigame's last 20 s |
 | Pokémon White | USA (TWL-IRAO) | The SDK's sound archive player, through the game's music manager | The music: 240 minis, with a mini for each state of a field piece's tracks that the game sets, and the two pieces of its download-play program with the minigame's last 20 s |
 | Pokémon Black 2 | USA (TWL-IREO) | The SDK's sound archive player, through the game's music manager | The music: 350 minis of sequences, with a mini for each state of a field piece's tracks and the two pieces of its download-play program with the minigame's last 20 s, and the title screen's stream |
@@ -54,6 +56,8 @@ CPUs and the sound unit that runs the code of the game.
 | Pokémon Pearl | USA (NTR-APAE), revision 5 | The SDK's sound archive player, through the game's music manager | The music, the field music and the fanfares (MEs): 188 minis, with the TV's music in a room |
 | Pokémon Platinum | USA (NTR-CPUE), revision 1 | The SDK's sound archive player, through the game's music manager | The music, the field music and the short pieces (MEs): 223 minis, with the TV's music in a room and the Wi-Fi game's music at its fast tempo |
 | Mario Kart DS | USA (NTR-AMCE) | The SDK's sound archive player, through the game's music manager | The music: 104 minis, with each course's music on the final lap |
+| Call of Duty 4: Modern Warfare | USA (NTR-YCOE) | n-Space's music player, on the SDK's stream player | The music: 20 songs in 19 minis. They play up to about 2.4 dB louder than the game in melonDS 1.1. The cause isn't known yet |
+| 007: Blood Stone | USA (NTR-BJBE) | n-Space's music player, on the SDK's stream player | The music: 38 songs |
 
 `2sfrip` recognises Beat City by its game code and by the instructions at the addresses that the stub calls. For a game
 that it doesn't recognise, it looks for a sound archive and for the SDK's sound routines in the code of the game. Then
@@ -122,17 +126,17 @@ refuse the game.
 `--effects` doesn't rip the Pokémon games from Diamond to SoulSilver yet. Their music managers start only the players of
 the music, and the sound effects don't start in a set.
 
-`2sfrip` recognises the Explorers, Inazuma Eleven, Professor Layton, Shiren and Luminous Arc games and Soma Bringer by
-their game codes and checks the instructions at the addresses that the stub calls. It runs every mini on its model of
-the DS too. The game has to load the song and its bank and start the song, then let it play for 5 seconds, or until the
-end of a short piece that ends sooner. Other games on DSE don't rip yet.
+`2sfrip` recognises the Explorers, Inazuma Eleven, Professor Layton, Shiren and Luminous Arc games, Soma Bringer and Ni
+no Kuni by their game codes and checks the instructions at the addresses that the stub calls. It runs every mini on its
+model of the DS too. The game has to load the song and its bank and start the song, then let it play for 5 seconds, or
+until the end of a short piece that ends sooner. Other games on DSE don't rip yet.
 
 The sets of the games on DSE contain the music that the games sequence, and the streamed music of the Professor Layton
-and Inazuma Eleven games (see below). The sound effects aren't ripped yet. The one exception is a few effects that the
-Professor Layton games start as streams, the same way as their short pieces of music. A song whose files are a copy of
-the files of an earlier song, and which the game starts at the same volume, plays the same and gets no mini. Two short
-pieces of Shiren 5 and one piece of Inazuma Eleven 3 Bomber are such copies. `2sfrip` names each copy in its output, and
-`--list` marks a song whose files repeat an earlier one.
+and Inazuma Eleven games (see below). The sound effects aren't ripped yet. The one exception is the effects that the
+Professor Layton games start as streams, the same way as their short pieces of music: `--effects` adds them. A song
+whose files are a copy of the files of an earlier song, and which the game starts at the same volume, plays the same and
+gets no mini. Two short pieces of Shiren 5 and one piece of Inazuma Eleven 3 Bomber are such copies. `2sfrip` names each
+copy in its output, and `--list` marks a song whose files repeat an earlier one.
 
 The three Explorers games start some of their music below full level. The stub starts each piece with the game's routine
 that takes a level, with no fade, at the level that most of the scenes in the scripts of the game start it at. Eight
@@ -158,10 +162,24 @@ same. As with sequences, only the first gets a mini.
 The mini of a stream starts it as that routine does: it plays the stream once, at the volume that the sound archive
 gives it. The code of some games loops a stream that ends, or lowers the volume of a stream, and their minis do neither.
 With `--stream-files`, `2sfrip` writes the stream files of the game (`.strm`) beside the set instead, for sites that
-want the original files. The playlist doesn't list them, and a rip of streams alone writes no library. A `.strm` file
-doesn't contain the volume that the sound archive gives its stream, and a player plays it at the full level of the file.
-`2sfrip` doesn't rip streams in other formats yet, apart from those of Four Swords Anniversary Edition and of the games
-on DSE (see "Games on DSE"). It doesn't rip songs that chain several streams either.
+want the original files. A song that chains several streams also gets a `.txtp` file in vgmstream's format. It lists
+the stream files in the order that they play and marks where the loop starts. The playlist doesn't list these files,
+and a rip of streams alone writes no library. A `.strm` file doesn't contain the volume that the sound archive or the
+game gives its stream, and neither does a `.txtp` file. A player plays them at the full level of the files. The minis
+play at the level of the game. `2sfrip` doesn't rip streams in other formats yet, apart from those of Four Swords
+Anniversary Edition and of the games on DSE (see "Games on DSE").
+
+Call of Duty 4: Modern Warfare and 007: Blood Stone play all their music as songs of n-Space's music player. A song is a
+chain of the streams of the sound archive: each stream plays a number of times, and the song loops back to one of them.
+A file of the game, `DigitalMusic.smb`, lists the songs. The game starts a song by a hash of its name, and its player
+gives the SDK's stream player the next stream at the end of each one. The mini of a song calls the game's routine that
+starts it. Then, like the game, it calls the game's player once a frame. Each stream of the song goes in a library of
+its own, and a stream that several songs play is stored once. A song is named after the name that its hash matches in
+the game, such as `MENU` or `CREDITS`, or else "Song" and its number in the game's list. The minis follow the order of
+that list. A song that plays the same streams in the same order as an earlier one goes in the earlier one's mini, as
+DANGER and Song 11 of Call of Duty 4 do, and a song that is silent throughout is left out. `2sfrip` checks every join of
+each chain on its model of the DS: each stream has to start where the samples before it end. The length covers the start
+of the song and two passes of its loop. A song whose loop is a silent stream ends after its first pass.
 
 Four Swords Anniversary Edition plays the music of its areas from 8 files of its own (`.wave`), with a player in the
 code of the game. A table in the sound data of the game gives the rate, the format (8-bit PCM or IMA-ADPCM) and the loop
@@ -187,14 +205,16 @@ Beat City's sets also play in vio2sf 0.26.2, the usual 2SF component for foobar2
   DSi play only in 2sf's player.
 - The stream minis of the Professor Layton and Inazuma Eleven games, such as the title music of Inazuma Eleven, end at
   once with no sound in vio2sf 0.26.2 (32-bit foobar2000 on Windows).
+- The sets of M&M's Break 'Em stay silent in vio2sf 0.26.2. They play only in 2sf's player.
 
-Soma Bringer's sets play in 2sf's player. They haven't been tried in vio2sf 0.26.2.
+Soma Bringer's sets and the sets of Call of Duty 4 and 007: Blood Stone play in 2sf's player. They haven't been tried
+in vio2sf 0.26.2.
 
 vio2sf and 2sf's component both open `.mini2sf` files. If both are installed, foobar2000 uses one of them for these
-files, and it may use vio2sf. To play the sets of Phantom Hourglass, Spirit Tracks and Four Swords Anniversary Edition
-and the stream minis of the Professor Layton and Inazuma Eleven games in foobar2000, remove vio2sf (`foo_input_vio2sf`)
-in Preferences › Components and install 2sf's component. Do the same for any other set that stays silent in vio2sf.
-2sf's component plays Beat City's sets as well.
+files, and it may use vio2sf. To play the sets of Phantom Hourglass, Spirit Tracks, Four Swords Anniversary Edition and
+M&M's Break 'Em and the stream minis of the Professor Layton and Inazuma Eleven games in foobar2000, remove vio2sf
+(`foo_input_vio2sf`) in Preferences › Components and install 2sf's component. Do the same for any other set that stays
+silent in vio2sf. 2sf's component plays Beat City's sets as well.
 
 ## Building
 
@@ -228,7 +248,7 @@ code instead, such as `NTR-YLTE.2sflib` for the Diabolical Box.
 - `--only REGEX` rips the songs whose title, or whose name such as "Song 81" or "SEQ_12", matches.
 - `--effects` adds the sound effects to the set. The default is the music alone.
 - `--stream-files` writes the stream files of a game on the SDK's sound archive player beside the set, in place of
-  stream minis.
+  stream minis, and a `.txtp` file for each song that chains streams. These files play at full level.
 - `--no-length` leaves out the length and fade tags.
 - `--jobs N` sets how many songs run at once. The default is the number of CPU threads.
 - `--game`, `--artist`, `--year`, `--copyright` and `--by` set those tags. `--by` writes `2sfby`. Without `--game`, the
@@ -356,7 +376,7 @@ and its bank and start it, and the stub then sleeps. The names of the London Lif
 `BG_004_ll`. Several of them have the names of pieces of the main game.
 
 The Professor Layton and Inazuma Eleven games play some of their music, many short pieces and jingles, and in the
-Professor Layton games a few sound effects as streams beside DSE. The streams are files in Procyon Studio's sadl format.
+Professor Layton games many sound effects as streams beside DSE. The streams are files in Procyon Studio's sadl format.
 The stream player of the game decodes them on the ARM9 into a buffer for each channel, and the sound hardware plays the
 buffers at 32,728 Hz. A set of these games contains the streams too, with a mini for each one after the minis of the
 songs. Each stream file goes in a library of its own, and the mini of the stream names that library as `_lib2`. The
@@ -369,7 +389,12 @@ of the stream and read more of the stream file. The games have two builds of the
 differently, and `2sfrip` decodes the streams of each game as its player does. A stream is named after its file, such as
 `BG_001` or `J01`, and the names of the London Life streams end in `_ll`. Its length is two passes of the loop that its
 header gives, or the last sound of a stream that ends. The streams of the voices of the characters and of the movies are
-left out, and so is a stream that makes no sound.
+left out, and so is a stream that makes no sound. The Professor Layton games start many sound effects as streams in the
+same way as their short pieces of music, and the game's code can't tell them apart. `2sfrip` lists those effects by
+number, from the names in the streams' headers, the scenes whose scripts start them, the effects that the games play on
+DSE with the same numbers, and listening. A set leaves them out unless you give `--effects`: 5 streams of the Diabolical
+Box and 42 of the Last Specter. With `--effects`, their minis come after those of the other streams. `--list` marks each
+one as a sound effect.
 
 The Shiren games start their music by the number of the song, with the game's request for music. The stub makes the same
 request with no fade. In Shiren DS 2 the request loads the song and its bank and starts the song, and the stub then
@@ -423,6 +448,24 @@ addresses that the stub calls. It runs every mini on its model of the DS: the st
 and the sound has to play. The length comes from a model of the driver: two passes of a loop, or the last note of the
 sound. For a sound that ends, a render by 2sf's player then sets the end. A sound that holds a note without end fades
 out from where it stops changing.
+
+### Games on Krawall
+
+M&M's Break 'Em plays its music with a DS build of Krawall, a module player. The player mixes the music in software on
+the ARM9, and the sound stream of Nintendo's SDK plays the mix on two channels at about 16,364 samples a second. Each
+piece is a music file (`.mus`) in the sound folder of the game, and each sample is a file of its own (`.sfx`).
+
+The library is the image of the game with the music files, the samples and the files that the start-up reads. Every
+other file is set to zeros. As in Beat City's sets, a stub replaces the main loop of the game. It calls the routine of
+the game that plays a music file, with the name that the mini stores, and plays the piece in a loop as the game does.
+Then it waits for each frame, and the stream calls the player and the mixer as it does in the game. A mini is the name
+of the music file, in 32 bytes.
+
+Each piece is named after its file, such as `1_Menu`, and the set lists the pieces in the order of the numbers in their
+names. The game plays its sound effects as samples, with no sequence. `--effects` therefore adds nothing. `2sfrip`
+recognises both revisions of the game by their code and checks the instructions of the main loop. It runs every mini on
+its model of the DS: the play routine has to return, and the stream has to run. The length comes from a model of
+Krawall's player: the start of the piece and two passes of its loop.
 
 ### Games that run only on the DSi
 

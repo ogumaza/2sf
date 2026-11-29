@@ -40,13 +40,13 @@ namespace ntr = ntdlib::ntr;
 // through 0x02014010). 0x020CA9B4 sends command 10 with 1 (the parameter 0x00010001 at 0x020CAA60). The game calls it
 // right after a start, at 0x02011548.
 constexpr std::array kAspeWords = {
-    GameWord{0x02000BE8, 0xEB004D58}, // bl 0x02014150, the sound's start-up
-    GameWord{0x02000C70, 0xEAFFFFF4}, // b 0x02000C48, the main loop
-    GameWord{0x020C9F9C, 0xE92D4FF0}, // push {r4-r11, lr}, the load of set B
-    GameWord{0x020C8F88, 0xE92D4070}, // push {r4, r5, r6, lr}, the start
-    GameWord{0x020C94D8, 0xE92D40F0}, // push {r4, r5, r6, r7, lr}, the frame's messages
-    GameWord{0x020CA9B4, 0xE92D40F0}, // push {r4, r5, r6, r7, lr}, the branch flag's 1
-    GameWord{0x020CAA60, 0x00010001}, // the command's parameter: 1
+    ntr::GameWord{0x02000BE8, 0xEB004D58}, // bl 0x02014150, the sound's start-up
+    ntr::GameWord{0x02000C70, 0xEAFFFFF4}, // b 0x02000C48, the main loop
+    ntr::GameWord{0x020C9F9C, 0xE92D4FF0}, // push {r4-r11, lr}, the load of set B
+    ntr::GameWord{0x020C8F88, 0xE92D4070}, // push {r4, r5, r6, lr}, the start
+    ntr::GameWord{0x020C94D8, 0xE92D40F0}, // push {r4, r5, r6, r7, lr}, the frame's messages
+    ntr::GameWord{0x020CA9B4, 0xE92D40F0}, // push {r4, r5, r6, r7, lr}, the branch flag's 1
+    ntr::GameWord{0x020CAA60, 0x00010001}, // the command's parameter: 1
 };
 
 constexpr SpdCode kSuperPrincessPeach = {
@@ -81,7 +81,7 @@ std::optional<SpdCode> FindSpdCode(const ntr::Rom& rom, std::string& error)
         return std::nullopt;
     }
 
-    if (const std::optional<GameWord> missing = MissingWord(ntr::Arm9Code(rom), game->words))
+    if (const std::optional<ntr::GameWord> missing = ntr::MissingWord(ntr::Arm9Code(rom), game->words))
     {
         error = "the game's code at " + xsflib::Hex(missing->address, 8, true) + " isn't what 2sfrip expects";
         return std::nullopt;
@@ -213,7 +213,7 @@ SpdMiniRun RunSpdMini(std::span<const uint8_t> image, const SpdCode& code, uint6
         fail("the stub doesn't start the sound" + within);
         return run;
     }
-    run.start_ms = static_cast<double>(machine->Clock()) * 1000.0 / ntr::kSystemClockHz;
+    run.start_ms = ClockMs(machine->Clock());
     out.clear();
 
     // The play routine takes the sound and the slot. The stub sends the branch flag after it returns.

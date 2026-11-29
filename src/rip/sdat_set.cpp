@@ -137,7 +137,7 @@ constexpr StubCall kApheCalls[] = {MakeCall(0x0200A5F0, {Sound(), Constant(0x100
 constexpr std::pair<uint32_t, uint32_t> kApheMes[] = {{200, 219}};
 constexpr StubCall kApheMeCalls[] = {MakeCall(0x0200A564, {Sound()})};
 constexpr NumberCallsEntry kApheNumbers[] = {{.ranges = kApheMes, .calls = kApheMeCalls}};
-constexpr GameWord kApheWords[] = {
+constexpr ntr::GameWord kApheWords[] = {
     {0x0200A5F0, 0xE92D4030}, // stmfd sp!, {r4, r5, lr}
     {0x0200A564, 0xE92D4010}, // stmfd sp!, {r4, lr}
     {0x02072F7C, 0xE92D4070}, // stmfd sp!, {r4, r5, r6, lr}
@@ -161,7 +161,7 @@ constexpr GamePatch kIrboPatches[] = {{.address = 0x0203368C, .expected = 0xE12F
 constexpr StubCall kIrboCalls[] = {MakeCall(0x02005D91, {Sound(), Constant(0xFFFF)})};
 constexpr StubCall kIrboPlayer6Calls[] = {MakeCall(0x02005DAD, {Sound()})};
 constexpr NumberCallsEntry kIrboNumbers[] = {{.player = 6, .calls = kIrboPlayer6Calls}};
-constexpr GameWord kIrboWords[] = {
+constexpr ntr::GameWord kIrboWords[] = {
     {0x02005D90, 0x1C05B538}, // push {r3, r4, r5, lr}, adds r5, r0, #0
     {0x02005DAC, 0xB081B518}, // push {r3, r4, lr}, sub sp, #4
     {0x02005F24, 0x1C05B538}, // the setter of the tracks' volumes: push {r3, r4, r5, lr}, adds r5, r0, #0
@@ -257,7 +257,7 @@ constexpr StubCall kIreoPlayer6Calls[] = {MakeCall(0x02005E11, {Sound()})};
 constexpr NumberCallsEntry kIreoNumbers[] = {{.player = 6, .calls = kIreoPlayer6Calls}};
 constexpr StubCall kIreoStreamCalls[] = {MakeCall(0x0203A15D, {Constant(1), Constant(0x16), Constant(0x120000)}),
                                          MakeCall(0x02006FC9, {Constant(0x16)}), MakeCall(0x02007055, {Sound()})};
-constexpr GameWord kIreoWords[] = {
+constexpr ntr::GameWord kIreoWords[] = {
     {0x02005DF4, 0x1C05B538}, // push {r3, r4, r5, lr}, adds r5, r0, #0
     {0x02005E10, 0xB081B518}, // push {r3, r4, lr}, sub sp, #4
     {0x02005F94, 0x1C05B538}, // the setter of the tracks' volumes
@@ -317,7 +317,7 @@ constexpr TrackStateEntry kIreoTrackStates[] = {
 constexpr GamePatch kIrdoPatches[] = {{.address = 0x0203C08A, .expected = 0x47A8, .value = 0x46C0, .bytes = 2}};
 constexpr StubCall kIrdoStreamCalls[] = {MakeCall(0x0203A189, {Constant(1), Constant(0x16), Constant(0x120000)}),
                                          MakeCall(0x02006FC9, {Constant(0x16)}), MakeCall(0x02007055, {Sound()})};
-constexpr GameWord kIrdoWords[] = {
+constexpr ntr::GameWord kIrdoWords[] = {
     {0x02005DF4, 0x1C05B538}, // push {r3, r4, r5, lr}, adds r5, r0, #0
     {0x02005E10, 0xB081B518}, // push {r3, r4, lr}, sub sp, #4
     {0x02005F94, 0x1C05B538}, // the setter of the tracks' volumes
@@ -347,7 +347,7 @@ constexpr NumberCallsEntry kIpkeNumbers[] = {{.ranges = kIpkeScenes, .calls = kI
                                              {.player = 2, .calls = kIpkeMeCalls}};
 constexpr StubCall kIpkeFast[] = {MakeCall(0x0200596D, {Constant(7), Constant(406)})};
 constexpr GameStateEntry kIpkeStates[] = {{"SEQ_GS_WIFIGAME", "_FAST", kIpkeFast}};
-constexpr GameWord kIpkeWords[] = {
+constexpr ntr::GameWord kIpkeWords[] = {
     {0x02005D48, 0x1C04B570}, // push {r4, r5, r6, lr}, adds r4, r0, #0
     {0x02004AC8, 0x1C04B510}, // push {r4, lr}, adds r4, r0, #0
     {0x02005AF8, 0x2800B508}, // push {r3, lr}, cmp r0, #0
@@ -382,7 +382,7 @@ constexpr StubCall kCpueRoom[] = {MakeCall(0x02004AD5, {Sound(), Constant(50)})}
 constexpr StubCall kCpueFast[] = {MakeCall(0x02004FA9, {Constant(7), Constant(406)})};
 constexpr GameStateEntry kCpueStates[] = {{"SEQ_TV_HOUSOU", "_ROOM", kCpueRoom},
                                           {"SEQ_PL_WIFIGAME", "_FAST", kCpueFast}};
-constexpr GameWord kCpueWords[] = {
+constexpr ntr::GameWord kCpueWords[] = {
     {0x0200549C, 0x1C05B570}, // push {r4, r5, r6, lr}, adds r5, r0, #0
     {0x02004224, 0x1C04B510}, // push {r4, lr}, adds r4, r0, #0
     {0x020053CC, 0x2800B508}, // push {r3, lr}, cmp r0, #0
@@ -417,7 +417,7 @@ constexpr NumberCallsEntry kAdaeNumbers[] = {{.ranges = kAdaeTitles, .calls = kA
                                              {.player = 2, .calls = kAdaeMeCalls}};
 constexpr StubCall kAdaeRoom[] = {MakeCall(0x0200488D, {Sound(), Constant(50)})};
 constexpr GameStateEntry kAdaeStates[] = {{"SEQ_TV_HOUSOU", "_ROOM", kAdaeRoom}};
-constexpr GameWord kAdaeWords[] = {
+constexpr ntr::GameWord kAdaeWords[] = {
     {0x0200521C, 0x1C05B570}, // push {r4, r5, r6, lr}, adds r5, r0, #0
     {0x0200414C, 0x1C04B510}, // push {r4, lr}, adds r4, r0, #0
     {0x0200516C, 0x2800B508}, // push {r3, lr}, cmp r0, #0
@@ -476,7 +476,7 @@ constexpr GameStateEntry kAmceStates[] = {
     {"SEQ_39", "_FINAL_LAP", kAmceFinalLap}, {"SEQ_40", "_FINAL_LAP", kAmceFinalLap},
     {"SEQ_41", "_FINAL_LAP", kAmceFinalLap}, {"SEQ_74", "_FINAL_LAP", kAmceFinalLap},
 };
-constexpr GameWord kAmceWords[] = {
+constexpr ntr::GameWord kAmceWords[] = {
     {0x0210D7DC, 0xE92D4070}, // stmfd sp!, {r4, r5, r6, lr}
     {0x0212DA38, 0xE92D4FF0}, // stmfd sp!, {r4-r11, lr}
     {0x0212DA2C, 0xE1D000BC}, // ldrh r0, [r0, #12]
@@ -629,16 +629,22 @@ struct MusicPrefix
 
 constexpr MusicPrefix kMusicPrefixes[] = {{"VI2J", "FF_"}, {"YFEE", "FF_"}};
 
-// Whether `code`, the ARM9 binary and then each ARM9 overlay in the order of its table, all decompressed, contains
-// every word that `entry` expects, each in the binary or the overlay that the word names, and the binary contains each
-// patch's expected word or halfword.
+// Whether `code`, the ARM9 binary and then ARM9 overlays, all decompressed, contains every word that `entry` expects,
+// each in the binary or the overlay that the word names (ntdlib::ntr::LoadedCode::overlay), and the binary contains
+// each patch's expected word or halfword. An overlay that didn't decompress is missing from `code`, so the overlay of
+// a word is found by its id, not by its place.
 bool MatchesGame(std::span<const ntr::LoadedCode> code, const GameStartEntry& entry)
 {
     const ntr::LoadedCode& arm9 = code.front();
-    const auto word_matches = [code](const GameWord& word)
+    const auto word_matches = [code](const ntr::GameWord& word)
     {
-        const auto at = static_cast<std::size_t>(word.overlay + 1);
-        return at < code.size() && WordAt(code[at], word.address) == word.value;
+        const auto holds = [&word](const ntr::LoadedCode& loaded)
+        {
+            return word.overlay < 0 ? !loaded.overlay : loaded.overlay == static_cast<uint32_t>(word.overlay);
+        };
+        const auto found = std::ranges::find_if(code, holds);
+
+        return found != code.end() && ntr::WordAt(*found, word.address) == word.value;
     };
     const auto patch_matches = [&arm9](const GamePatch& patch)
     {
@@ -917,8 +923,8 @@ RestartLookup LookUpRestart(const ntr::LoadedCode& arm9, std::string_view game_c
     }
 
     const uint32_t routine = entry->restart.routine;
-    const bool matches =
-        WordAt(arm9, routine) == entry->routine_words[0] && WordAt(arm9, routine + 4) == entry->routine_words[1];
+    const bool matches = ntr::WordAt(arm9, routine) == entry->routine_words[0] &&
+                         ntr::WordAt(arm9, routine + 4) == entry->routine_words[1];
 
     return matches ? RestartLookup{.restart = entry->restart} : RestartLookup{.left_out = entry->restart.sequence};
 }
@@ -969,8 +975,10 @@ uint32_t LargestStartBlock(const SdatCode& code, bool with_states);
 
 // FindSdatCode with `entry`, the table entry of the game, or null for a game outside the tables. `code` is the ARM9
 // binary and its overlays, decompressed (ntr::Arm9CodeAndOverlays), or empty to decompress them here for an entry.
+// Without `sequences`, the set starts no sequence, and the search of the SDK's start and load doesn't count.
 std::optional<SdatCode> FindCode(const ntr::Rom& rom, const GameStartEntry* entry,
-                                 std::span<const ntr::LoadedCode> code_and_overlays, std::string& error)
+                                 std::span<const ntr::LoadedCode> code_and_overlays, std::string& error,
+                                 bool sequences = true)
 {
     const ntr::LoadedCode arm9 = ntr::Arm9Code(rom);
     const ntr::SoundRoutines routines = ntr::FindSoundRoutines(arm9, rom.Header().arm9.entry);
@@ -987,9 +995,10 @@ std::optional<SdatCode> FindCode(const ntr::Rom& rom, const GameStartEntry* entr
     };
 
     // A listed game takes its starts from the table, and its wait where the table gives one. The search of the SDK's
-    // start and load doesn't count then.
-    const std::size_t starts = listed ? 1 : routines.starts.size();
-    const std::size_t loads = listed ? 1 : routines.loads.size();
+    // start and load doesn't count then, nor for a set without sequences.
+    const bool sdk_start = !listed && sequences;
+    const std::size_t starts = sdk_start ? routines.starts.size() : 1;
+    const std::size_t loads = sdk_start ? routines.loads.size() : 1;
     const std::size_t waits = listed && entry->wait ? 1 : routines.waits.size();
     for (const std::optional<std::string>& problem :
          {count(routines.updates.size(), "the sound library's update (NNS_SndMain)"),
@@ -1018,7 +1027,7 @@ std::optional<SdatCode> FindCode(const ntr::Rom& rom, const GameStartEntry* entr
         code.patches.assign(entry->patches.begin(), entry->patches.end());
         code.heap_word = entry->heap_word;
     }
-    else
+    else if (sdk_start)
     {
         code.start = routines.starts[0].address;
         code.start_ex = routines.starts[0].ex;
@@ -1094,13 +1103,13 @@ std::optional<SdatCode> FindCode(const ntr::Rom& rom, const GameStartEntry* entr
 
 } // namespace
 
-std::optional<SdatCode> FindSdatCode(const ntr::Rom& rom, std::string& error)
+std::optional<SdatCode> FindSdatCode(const ntr::Rom& rom, std::string& error, bool sequences)
 {
     const std::string_view game_code = rom.Header().game_code;
     const auto entry = std::ranges::find(kGameStarts, game_code, &GameStartEntry::game_code);
     if (entry == std::ranges::end(kGameStarts))
     {
-        return FindCode(rom, nullptr, {}, error);
+        return FindCode(rom, nullptr, {}, error, sequences);
     }
 
     // A game with an entry for each revision takes the entry whose words match, or else the first, whose check then
@@ -1122,6 +1131,11 @@ std::optional<SdatCode> FindTableCode(const ntr::Rom& rom, const GameStartEntry&
 
 std::optional<std::string> StubSizeProblem(const SdatCode& code)
 {
+    if (!StartsSequences(code))
+    {
+        return std::nullopt;
+    }
+
     const std::size_t stub_bytes = BuildSdatStub(code, 0, 0).bytes.size();
     if (stub_bytes <= code.stub_end - code.stub)
     {
@@ -1137,8 +1151,20 @@ bool StartsStreams(const SdatCode& code)
     return code.stream_start.has_value() || ManagerStartsStreams(code);
 }
 
-std::optional<SoundArchive> FindSoundArchive(const ntr::Rom& rom, const std::set<uint32_t>& files)
+bool StartsSequences(const SdatCode& code)
 {
+    return code.start != 0 || code.game_start.has_value();
+}
+
+bool HasSequences(const sdat::Archive& archive)
+{
+    return std::ranges::any_of(archive.sequences, [](const auto& sequence) { return sequence.has_value(); });
+}
+
+std::optional<SoundArchive> FindSoundArchive(const ntr::Rom& rom, const std::set<uint32_t>& files,
+                                             bool sequences_required)
+{
+    std::optional<SoundArchive> with_streams;
     for (const uint32_t id : files)
     {
         if (id >= rom.Files().size())
@@ -1155,9 +1181,18 @@ std::optional<SoundArchive> FindSoundArchive(const ntr::Rom& rom, const std::set
         try
         {
             sdat::Archive archive = sdat::Archive::Parse(data);
-            if (std::ranges::any_of(archive.sequences, [](const auto& sequence) { return sequence.has_value(); }))
+            if (HasSequences(archive))
             {
                 return SoundArchive{id, std::move(archive)};
+            }
+
+            const auto has_stream = [](const auto& stream)
+            {
+                return stream.has_value();
+            };
+            if (!sequences_required && !with_streams && std::ranges::any_of(archive.streams, has_stream))
+            {
+                with_streams = SoundArchive{id, std::move(archive)};
             }
         }
         catch (const std::exception&)
@@ -1166,7 +1201,7 @@ std::optional<SoundArchive> FindSoundArchive(const ntr::Rom& rom, const std::set
         }
     }
 
-    return std::nullopt;
+    return with_streams;
 }
 
 namespace
@@ -1384,7 +1419,7 @@ HookState MergedHook(std::span<const HookState> boots)
     return merged;
 }
 
-std::optional<std::string> HookProblem(const HookState& hook)
+std::optional<std::string> HookProblem(const HookState& hook, bool heap_required)
 {
     if (!hook.reached)
     {
@@ -1403,7 +1438,7 @@ std::optional<std::string> HookProblem(const HookState& hook)
         return "the game calls the sound library's update with interrupts off";
     }
 
-    if (!hook.heap)
+    if (!hook.heap && heap_required)
     {
         return "no sound heap is in memory at the first call of the sound library's update";
     }
@@ -1447,14 +1482,17 @@ BootFiles LibraryRead(const BootFiles& game, const BootFiles& full)
     return read;
 }
 
-std::optional<std::string> HookProblem(const HookState& hook, const std::optional<SoundHeap>& heap)
+std::optional<std::string> HookProblem(const HookState& hook, const std::optional<SoundHeap>& heap, bool heap_required)
 {
-    if (std::optional<std::string> problem = HookProblem(hook))
+    if (std::optional<std::string> problem = HookProblem(hook, heap_required))
     {
         return problem;
     }
 
-    if (!heap || hook.heap->address != heap->address)
+    const bool same = heap_required
+                          ? heap && hook.heap->address == heap->address
+                          : heap.has_value() == hook.heap.has_value() && (!heap || hook.heap->address == heap->address);
+    if (!same)
     {
         return "the sound heap is elsewhere at the hook";
     }
@@ -2101,14 +2139,45 @@ std::vector<const GameState*> StatesOf(const SdatCode& code, std::string_view la
     return states;
 }
 
-SdatStub BuildCallStub(const SdatCode& code, uint32_t routine, uint32_t argument, std::optional<uint32_t> frame_routine)
+SdatStub BuildCallStub(const SdatCode& code, const StubCall& call, std::optional<FrameRoutine> frame)
 {
-    arm::ArmAssembler a(code.stub);
-    if (!frame_routine)
+    const auto fixed = [](const StubArgument& argument)
     {
-        a.LoadConstant(0, argument);
-        Call(a, routine);
+        return argument.kind == StubArgument::Kind::kConstant || argument.kind == StubArgument::Kind::kWord;
+    };
+    if (!std::ranges::all_of(std::span(call.arguments).first(call.count), fixed))
+    {
+        throw std::logic_error("a call stub's argument that isn't a constant or a word");
+    }
+
+    arm::ArmAssembler a(code.stub);
+    const std::span<const StubCall> calls(&call, 1);
+    if (!frame)
+    {
+        EmitCalls(a, calls, {});
         EmitFrames(a, code);
+        a.Pool();
+        return {.bytes = a.Finish()};
+    }
+
+    // A frame routine that doesn't call the update: each frame, the wait, the frame routine, then the update.
+    if (!frame->calls_update)
+    {
+        const int update = a.NewLabel();
+        const int each_frame = a.NewLabel();
+        EmitCalls(a, calls, {});
+        a.Bind(each_frame);
+        EmitWait(a, code);
+        if (frame->argument)
+        {
+            a.LoadConstant(0, *frame->argument);
+        }
+        Call(a, frame->routine);
+        a.Bl(update);
+        a.B(each_frame);
+
+        a.Bind(update);
+        EmitUpdate(a, code);
         a.Pool();
         return {.bytes = a.Finish()};
     }
@@ -2117,7 +2186,7 @@ SdatStub BuildCallStub(const SdatCode& code, uint32_t routine, uint32_t argument
     // The word `entered` distinguishes them. r12 is free at a call's entry.
     const int entered = a.NewLabel();
     const int update = a.NewLabel();
-    const int frame = a.NewLabel();
+    const int each_frame = a.NewLabel();
     a.LoadAddress(12, entered);
     a.Ldr(12, 12);
     a.Cmp(12, 0);
@@ -2125,12 +2194,15 @@ SdatStub BuildCallStub(const SdatCode& code, uint32_t routine, uint32_t argument
     a.LoadAddress(0, entered);
     a.Mov(1, 1);
     a.Str(1, 0);
-    a.LoadConstant(0, argument);
-    Call(a, routine);
-    a.Bind(frame);
+    EmitCalls(a, calls, {});
+    a.Bind(each_frame);
     EmitWait(a, code);
-    Call(a, *frame_routine);
-    a.B(frame);
+    if (frame->argument)
+    {
+        a.LoadConstant(0, *frame->argument);
+    }
+    Call(a, frame->routine);
+    a.B(each_frame);
 
     a.Bind(update);
     EmitUpdate(a, code);
@@ -2147,6 +2219,11 @@ SdatStub BuildSdatStub(const SdatCode& code, uint32_t heap, uint32_t sound, Soun
     if (kind == SoundKind::kStream && !StartsStreams(code))
     {
         throw std::logic_error("a stream's stub without the start of a stream");
+    }
+
+    if (kind == SoundKind::kSequence && !StartsSequences(code))
+    {
+        throw std::logic_error("a sequence's stub without the start of a sequence");
     }
 
     // A game in the table of games starts its sequences with a block of its calls at the stub's start. A mini replaces
@@ -2274,17 +2351,24 @@ std::optional<ntr::snd::CommandList> SoundCommands(std::span<const uint8_t> memo
 namespace
 {
 
-// The ranges of the bytes of `rom` that a card read after the stub starts may reach: every file with bytes other than
-// the sound archive, the file `archive_file`, the archive's header and tables, and each of the archive's files with
-// bytes, but the files `left_out`. A game that runs only on a DSi checks each sector that it reads against the image's
-// sector and block hash tables. The header's 0x1F0 to 0x1FF give the tables by offset and size (GBATEK's "DSi Cartridge
-// Header"). Its tables count as kept, and each range widens to whole sectors of the digest.
+// The ranges of the bytes of `rom` that a card read after the stub starts may reach: the file name table and the FAT,
+// every file with bytes other than the sound archive, the file `archive_file`, the archive's header and tables, and
+// each of the archive's files with bytes, but the files `left_out`. The SDK's file system reads the tables from the
+// card when a game opens a file without a copy of them in memory, as n-Space's games open a stream file after the hook.
+// A game that runs only on a DSi checks each sector that it reads against the image's sector and block hash tables. The
+// header's 0x1F0 to 0x1FF give the tables by offset and size (GBATEK's "DSi Cartridge Header"). Its tables count as
+// kept, and each range widens to whole sectors of the digest.
 std::vector<std::pair<uint32_t, uint32_t>> KeptRanges(const ntr::Rom& rom, uint32_t archive_file,
                                                       const sdat::Archive& archive, const std::set<uint32_t>& left_out)
 {
     const bool dsi = ntr::RunsInDsiMode(rom.Header());
     const ntr::DigestSectors sectors = dsi ? ntr::DigestSectorsOf(rom) : ntr::DigestSectors{};
     std::vector<std::pair<uint32_t, uint32_t>> kept;
+    for (const auto& [first, end] : FileTableRanges(rom.Header()))
+    {
+        kept.push_back(sectors.Around(first, end));
+    }
+
     if (dsi)
     {
         constexpr std::size_t kSectorHashes = 0x1F0;
@@ -2631,7 +2715,7 @@ MiniRun RunMiniWith(const ntr::Rom& rom, const sdat::Archive& archive, const ntr
         prepared = true;
         started = true;
         start_clock = machine->Clock();
-        run.start_ms = static_cast<double>(machine->Clock()) * 1000.0 / ntr::kSystemClockHz;
+        run.start_ms = ClockMs(machine->Clock());
         bank_address = prepare->args[3];
         if (!Holds(memory, prepare->args[1] - data_offset, sequence_file, false))
         {

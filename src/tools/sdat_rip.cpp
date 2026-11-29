@@ -234,18 +234,40 @@ std::vector<Job> SequenceJobs(const rip::SdatCode& code, const sdat::Archive& ar
     return jobs;
 }
 
-// The set's streams: every stream with a file, by number, that --only picks by label. Every stream counts as music. A
-// stream that makes no sound (rip::StreamAudible) is left out, and `silent` counts it. A job goes to the first stream
-// of each record (FirstOfEachRecord).
+// The streams of `game_streams`, or none.
+std::span<const rip::GameStream> StreamsOf(const std::optional<rip::GameStreams>& game_streams)
+{
+    return game_streams ? std::span<const rip::GameStream>(game_streams->streams) : std::span<const rip::GameStream>();
+}
+
+// The streams of the archive that the songs of `game_streams` play (rip::GameStream::segments).
+std::set<uint32_t> SongStreams(const std::optional<rip::GameStreams>& game_streams)
+{
+    std::set<uint32_t> streams;
+    for (const rip::GameStream& stream : StreamsOf(game_streams))
+    {
+        for (const rip::GameSegment& segment : stream.segments)
+        {
+            streams.insert(segment.stream);
+        }
+    }
+
+    return streams;
+}
+
+// The set's streams: every stream with a file, by number, that --only picks by label, but the streams that the songs of
+// the game streams play (SongStreams). Every stream counts as music. A stream that makes no sound
+// (rip::StreamAudible) is left out, and `silent` counts it. A job goes to the first stream of each record
+// (FirstOfEachRecord).
 std::vector<Job> StreamJobs(const rip::SdatCode& code, const sdat::Archive& archive, const xsflib::cli::RipOptions& o,
-                            std::size_t& silent)
+                            const std::set<uint32_t>& in_songs, std::size_t& silent)
 {
     std::vector<Job> picked;
     silent = 0;
     for (uint32_t stream = 0; stream < archive.streams.size(); stream++)
     {
         const std::string label = rip::StreamLabel(archive, stream);
-        if (!rip::StreamFile(archive, stream) || !std::regex_search(label, o.only))
+        if (!rip::StreamFile(archive, stream) || in_songs.contains(stream) || !std::regex_search(label, o.only))
         {
             continue;
         }
@@ -262,30 +284,65 @@ std::vector<Job> StreamJobs(const rip::SdatCode& code, const sdat::Archive& arch
     return FirstOfEachRecord(code, archive, std::move(picked), rip::SoundKind::kStream);
 }
 
-// The set's game streams (rip/game_streams.h) that --only picks by label. Every one counts as music.
-std::vector<Job> GameStreamJobs(const std::optional<rip::GameStreams>& game_streams, const xsflib::cli::RipOptions& o)
+// Whether two songs of a game's streams (rip::GameStream::segments) play the same streams in the same order, with the
+// same loop.
+bool SameSong(const rip::GameStream& first, const rip::GameStream& second)
+{
+    const auto streams = [](const rip::GameStream& song)
+    {
+        std::vector<uint32_t> played;
+        for (const uint32_t segment : song.order)
+        {
+            played.push_back(song.segments[segment].stream);
+        }
+        return played;
+    };
+
+    return !first.segments.empty() && !second.segments.empty() && streams(first) == streams(second) &&
+           first.loop_entry == second.loop_entry;
+}
+
+// The set's game streams (rip/game_streams.h) that --only picks by label. Every one counts as music. A song that is
+// silent throughout is left out, and `silent` counts it. A song that plays the same as an earlier one (SameSong) goes
+// to the earlier one's job.
+std::vector<Job> GameStreamJobs(const std::optional<rip::GameStreams>& game_streams, const xsflib::cli::RipOptions& o,
+                                std::size_t& silent)
 {
     std::vector<Job> jobs;
-    if (!game_streams)
+    silent = 0;
+    for (const rip::GameStream& stream : StreamsOf(game_streams))
     {
-        return jobs;
-    }
-
-    for (const rip::GameStream& stream : game_streams->streams)
-    {
-        if (std::regex_search(stream.label, o.only))
+        if (!std::regex_search(stream.label, o.only))
         {
-            jobs.push_back({.kind = rip::SoundKind::kGameStream, .game_stream = &stream, .label = stream.label});
+            continue;
         }
+
+        if (stream.silent)
+        {
+            silent++;
+            continue;
+        }
+
+        const auto same = [&stream](const Job& job)
+        {
+            return SameSong(*job.game_stream, stream);
+        };
+        if (const auto first = std::ranges::find_if(jobs, same); first != jobs.end())
+        {
+            first->same.push_back(stream.label);
+            continue;
+        }
+
+        jobs.push_back({.kind = rip::SoundKind::kGameStream, .game_stream = &stream, .label = stream.label});
     }
 
     return jobs;
 }
 
-// Prints each sequence's and each stream's label and kind, and after a sequence its states with a suffix
-// (rip::StatesOf). A later sound of a job's record also names the first. The mini of the first plays both. `left_out`
-// is the sequence that the game's code keeps out of the set (rip::SdatCode::left_out). `streams_ripped` says whether
-// the rip writes the streams, as minis or as the game's files.
+// Prints each game stream's, each sequence's and each stream's label and kind, and after a sequence its states with a
+// suffix (rip::StatesOf). A later sound of a job's record also names the first. The mini of the first plays both.
+// `left_out` is the sequence that the game's code keeps out of the set (rip::SdatCode::left_out). `streams_ripped` says
+// whether the rip writes the streams, as minis or as the game's files.
 void ListSounds(const rip::SdatCode& code, const sdat::Archive& archive, const std::set<uint32_t>& music,
                 const std::vector<Job>& jobs, std::optional<uint32_t> left_out, bool streams_ripped,
                 const std::optional<rip::GameStreams>& game_streams)
@@ -304,6 +361,27 @@ void ListSounds(const rip::SdatCode& code, const sdat::Archive& archive, const s
         const auto first = first_of.find({kind, label});
         return first == first_of.end() ? std::string() : ", same record as " + first->second;
     };
+
+    // The game streams come first. A stream that a song plays is listed as such.
+    for (const rip::GameStream& stream : StreamsOf(game_streams))
+    {
+        const std::string same = same_as(rip::SoundKind::kGameStream, stream.label);
+        if (stream.segments.empty())
+        {
+            std::printf("%s  stream, in a file of the game's format\n", stream.label.c_str());
+        }
+        else if (stream.silent)
+        {
+            std::printf("%s  song (silent, not ripped)\n", stream.label.c_str());
+        }
+        else
+        {
+            std::printf("%s  song, %zu %s of %zu %s%s%s\n", stream.label.c_str(), stream.order.size(),
+                        stream.order.size() == 1 ? "play" : "plays", stream.segments.size(),
+                        stream.segments.size() == 1 ? "stream" : "streams", stream.loop_entry ? "" : ", ends",
+                        same.c_str());
+        }
+    }
 
     for (const ntr::rip::Job& job : ntr::rip::SelectSequences(archive, std::regex(".*"), false))
     {
@@ -329,24 +407,18 @@ void ListSounds(const rip::SdatCode& code, const sdat::Archive& archive, const s
         }
     }
 
+    const std::set<uint32_t> in_songs = SongStreams(game_streams);
     for (uint32_t stream = 0; stream < archive.streams.size(); stream++)
     {
         if (rip::StreamFile(archive, stream))
         {
             const std::string label = rip::StreamLabel(archive, stream);
-            const char* kind = !rip::StreamAudible(archive, stream) ? "stream (silent, not ripped)"
-                               : streams_ripped                     ? "stream"
-                                                                    : "stream (not ripped)";
+            const char* kind = in_songs.contains(stream)              ? "stream, in songs"
+                               : !rip::StreamAudible(archive, stream) ? "stream (silent, not ripped)"
+                               : streams_ripped                       ? "stream"
+                                                                      : "stream (not ripped)";
             const std::string same = same_as(rip::SoundKind::kStream, label);
             std::printf("%s  %s%s\n", label.c_str(), kind, same.c_str());
-        }
-    }
-
-    if (game_streams)
-    {
-        for (const rip::GameStream& stream : game_streams->streams)
-        {
-            std::printf("%s  stream, in a file of the game's format\n", stream.label.c_str());
         }
     }
 
@@ -376,20 +448,34 @@ void ListPrograms(const std::vector<rip::Program>& programs)
     std::fflush(stdout);
 }
 
-// The archive's files that the library reserves for the streams of `jobs` (rip::CutArchive): each stream's file that
-// isn't among the archive's files `read`. They keep their sizes and contain zeros, and each stream's library fills its
-// file.
+// The archive's stream files that `job` plays: a stream's file, or each file of a song of a game's streams
+// (rip::GameStreamFiles).
+std::vector<uint32_t> ArchiveStreamFiles(const sdat::Archive& archive, const Job& job)
+{
+    if (job.kind == rip::SoundKind::kStream)
+    {
+        return {rip::StreamFile(archive, job.stream).value()};
+    }
+
+    return job.kind == rip::SoundKind::kGameStream ? rip::GameStreamFiles(archive, *job.game_stream)
+                                                   : std::vector<uint32_t>();
+}
+
+// The archive's files that the library reserves for the streams of `jobs` (rip::CutArchive): each stream file of the
+// jobs (ArchiveStreamFiles) that isn't among the archive's files `read`. They keep their sizes and contain zeros, and
+// each stream file's library fills its file.
 std::set<uint32_t> ReservedFiles(const rip::SoundArchive& found, const rip::BootFiles& read,
                                  const std::vector<Job>& jobs)
 {
     std::set<uint32_t> reserved;
     for (const Job& job : jobs)
     {
-        const std::optional<uint32_t> file =
-            job.kind == rip::SoundKind::kStream ? rip::StreamFile(found.archive, job.stream) : std::nullopt;
-        if (file && !read.archive_files.contains(*file))
+        for (const uint32_t file : ArchiveStreamFiles(found.archive, job))
         {
-            reserved.insert(*file);
+            if (!read.archive_files.contains(file))
+            {
+                reserved.insert(file);
+            }
         }
     }
 
@@ -651,23 +737,24 @@ Block GameStreamFileBlock(const SetRun& run, uint32_t file)
     return {first, {bytes.begin(), bytes.end()}};
 }
 
-// The set's image with `job`'s mini in place, and for a stream its file where the library reserves it, or for a game
-// stream its file where the library leaves it out. The image is then the one that a player builds from the set. A
-// stream file that the library doesn't reserve has its bytes in the library already, or the stream's run fails.
+// The set's image with `job`'s mini in place, and for a stream or a song each of its stream files where the library
+// reserves it, or for a game stream of a file of the image its file where the library leaves it out. The image is then
+// the one that a player builds from the set. A stream file that the library doesn't reserve has its bytes in the
+// library already, or the stream's run fails.
 std::vector<uint8_t> MiniImage(const SetRun& run, const Job& job)
 {
     std::vector<uint8_t> image = run.set.image;
     const Block block = MiniBlock(run, job);
     std::ranges::copy(block.data, image.begin() + block.offset);
-    if (job.kind == rip::SoundKind::kStream)
+    for (const uint32_t file : ArchiveStreamFiles(run.archive, job))
     {
-        const uint32_t file = rip::StreamFile(run.archive, job.stream).value();
         if (run.reserved.contains(file))
         {
             std::ranges::copy(run.archive.File(file), image.begin() + run.stream_offsets.at(file));
         }
     }
-    if (job.kind == rip::SoundKind::kGameStream && !run.kept_files.contains(job.game_stream->file_id))
+    if (job.kind == rip::SoundKind::kGameStream && job.game_stream->segments.empty() &&
+        !run.kept_files.contains(job.game_stream->file_id))
     {
         const Block file = GameStreamFileBlock(run, job.game_stream->file_id);
         std::ranges::copy(file.data, image.begin() + file.offset);
@@ -708,7 +795,7 @@ bool RunStream(const SetRun& run, Job& job)
     {
         const ntr::Rom rom = ntr::Rom::Parse(image);
         return job.kind == rip::SoundKind::kGameStream
-                   ? rip::GameStreamTarget(rom, *job.game_stream, run.reserved)
+                   ? rip::GameStreamTarget(rom, run.archive_file, *job.game_stream, run.reserved)
                    : rip::ArchiveStreamTarget(rom, run.archive_file, job.stream, run.reserved);
     };
     const rip::StreamTarget target = WithLabel(job.label, make_target);
@@ -1021,15 +1108,41 @@ std::size_t RunMinis(const SetRun& run, unsigned threads, std::vector<Job>& jobs
     return failed;
 }
 
-// The game's files of `streams` (--stream-files), once for each file, named after the first stream that plays it. A
-// game stream's file keeps its extension in the image.
-std::vector<GameFile> StreamFiles(const ntr::Rom& rom, const sdat::Archive& archive, const std::vector<Job>& streams)
+// The game's files of `streams` (--stream-files), once for each file, named after the first stream that plays it, and
+// in `chains` a chain for each song of a game's streams (rip::GameStream::segments), named after the song: its files in
+// the order of play, each play once, and its loop. A game stream's file keeps its extension in the image.
+std::vector<GameFile> StreamFiles(const ntr::Rom& rom, const sdat::Archive& archive, const std::vector<Job>& streams,
+                                  std::vector<GameChain>& chains)
 {
     std::vector<GameFile> files;
-    std::set<uint32_t> written;
+    std::map<uint32_t, std::size_t> written; // an archive's file, and its index in `files`
     std::set<uint32_t> written_from_image;
+    const auto add_archive_file = [&](uint32_t file, uint32_t stream)
+    {
+        const auto [at, added] = written.try_emplace(file, files.size());
+        if (added)
+        {
+            files.push_back({.title = rip::StreamLabel(archive, stream),
+                             .extension = kStreamExtension,
+                             .bytes = archive.File(file)});
+        }
+        return at->second;
+    };
     for (const Job& job : streams)
     {
+        if (job.kind == rip::SoundKind::kGameStream && !job.game_stream->segments.empty())
+        {
+            // A song that ends leaves its silent loop out of its order, and its file out of the files.
+            const rip::GameStream& song = *job.game_stream;
+            GameChain& chain = chains.emplace_back(GameChain{.title = song.label, .loop_entry = song.loop_entry});
+            for (const uint32_t entry : song.order)
+            {
+                const uint32_t stream = song.segments[entry].stream;
+                chain.files.push_back(add_archive_file(rip::StreamFile(archive, stream).value(), stream));
+            }
+            continue;
+        }
+
         if (job.kind == rip::SoundKind::kGameStream)
         {
             const uint32_t file = job.game_stream->file_id;
@@ -1045,7 +1158,7 @@ std::vector<GameFile> StreamFiles(const ntr::Rom& rom, const sdat::Archive& arch
         }
 
         const uint32_t file = rip::StreamFile(archive, job.stream).value();
-        if (written.insert(file).second)
+        if (written.try_emplace(file, files.size()).second)
         {
             files.push_back({.title = job.label, .extension = kStreamExtension, .bytes = archive.File(file)});
         }
@@ -1073,40 +1186,44 @@ SetParts MiniParts(const SetRun& run, const std::vector<Job>& jobs, bool lengths
             mini.timing = job.timing;
         }
 
-        if (job.kind == rip::SoundKind::kGameStream)
+        if (job.kind == rip::SoundKind::kGameStream && job.game_stream->segments.empty())
         {
             const uint32_t file = job.game_stream->file_id;
             if (run.kept_files.contains(file))
             {
                 continue;
             }
-            if (!image_library_of.contains(file))
+
+            const auto make = [&]
             {
-                image_library_of[file] = parts.libraries.size();
-                parts.libraries.push_back({.title = job.label, .block = GameStreamFileBlock(run, file)});
+                return SecondLibrary{.title = job.label, .block = GameStreamFileBlock(run, file)};
+            };
+            AddFileLibrary(parts.libraries, image_library_of, file, mini, make);
+            continue;
+        }
+
+        // A stream's file, or a song's files in the order of play. A song's library takes the name of the first
+        // stream that plays its file.
+        const std::vector<uint32_t> files = ArchiveStreamFiles(run.archive, job);
+        for (std::size_t i = 0; i < files.size(); i++)
+        {
+            const uint32_t file = files[i];
+            if (!run.reserved.contains(file))
+            {
+                continue;
             }
-            mini.library = image_library_of.at(file);
-            continue;
-        }
-        if (job.kind != rip::SoundKind::kStream)
-        {
-            continue;
-        }
 
-        const uint32_t file = rip::StreamFile(run.archive, job.stream).value();
-        if (!run.reserved.contains(file))
-        {
-            continue;
+            const auto make = [&]
+            {
+                const std::span<const uint8_t> data = run.archive.File(file);
+                const std::string title = job.kind == rip::SoundKind::kStream
+                                              ? job.label
+                                              : rip::StreamLabel(run.archive, job.game_stream->segments[i].stream);
+                return SecondLibrary{.title = title,
+                                     .block = {run.stream_offsets.at(file), {data.begin(), data.end()}}};
+            };
+            AddFileLibrary(parts.libraries, library_of, file, mini, make);
         }
-
-        if (!library_of.contains(file))
-        {
-            const std::span<const uint8_t> data = run.archive.File(file);
-            library_of[file] = parts.libraries.size();
-            parts.libraries.push_back(
-                {.title = job.label, .block = {run.stream_offsets.at(file), {data.begin(), data.end()}}});
-        }
-        mini.library = library_of.at(file);
     }
 
     return parts;
@@ -1147,19 +1264,16 @@ std::optional<std::map<uint32_t, uint32_t>> StreamOffsets(const Game& game, cons
     std::map<uint32_t, uint32_t> offsets;
     for (const Job& job : jobs)
     {
-        if (job.kind != rip::SoundKind::kStream)
+        for (const uint32_t file : ArchiveStreamFiles(game.found.archive, job))
         {
-            continue;
+            const std::optional<uint32_t> offset = rip::ArchiveFileOffset(set.image, game.found.file_id, file);
+            if (!offset)
+            {
+                missing = job.label;
+                return std::nullopt;
+            }
+            offsets[file] = *offset;
         }
-
-        const uint32_t file = rip::StreamFile(game.found.archive, job.stream).value();
-        const std::optional<uint32_t> offset = rip::ArchiveFileOffset(set.image, game.found.file_id, file);
-        if (!offset)
-        {
-            missing = job.label;
-            return std::nullopt;
-        }
-        offsets[file] = *offset;
     }
 
     return offsets;
@@ -1175,7 +1289,8 @@ std::optional<std::string> MakeLibrary(const Game& game, const rip::SdatStub& st
     const FullBoots full = BootFullImage(game.rom, game.code, stub, game.found, game.backups);
     for (std::size_t i = 0; i < game.backups.size(); i++)
     {
-        if (const std::optional<std::string> problem = rip::HookProblem(full.hooks[i], game.hook.heap))
+        if (const std::optional<std::string> problem =
+                rip::HookProblem(full.hooks[i], game.hook.heap, rip::StartsSequences(game.code)))
         {
             return *problem + ", with every file in the set's image" + rip::OnBoot(game.backups[i]);
         }
@@ -1387,40 +1502,71 @@ std::optional<std::vector<ProgramParts>> RipPrograms(const std::string& input,
     return sets;
 }
 
+// The address of the sound heap at `hook`, or 0 without one: a set whose code starts no sequence loads nothing into
+// the heap (rip::HookProblem).
+uint32_t HeapAddress(const rip::HookState& hook)
+{
+    return hook.heap ? hook.heap->address : 0;
+}
+
+// The stub of the library of `game` for `jobs` (rip::LibraryStub): the stub of the first sequence, or of sequence 0
+// without one. Where the game's code starts no sequence (rip::StartsSequences), the whole stub of the first job, a
+// stream or a game stream.
+rip::SdatStub LibraryStub(const Game& game, const std::vector<Job>& jobs)
+{
+    rip::LibrarySound first;
+    const auto sequence = std::ranges::find(jobs, rip::SoundKind::kSequence, &Job::kind);
+    if (!rip::StartsSequences(game.code))
+    {
+        first = {.sound = jobs.front().stream, .game_stream = jobs.front().game_stream};
+    }
+    else if (sequence != jobs.end())
+    {
+        first = {.sound = ntr::rip::SoundId(sequence->sequence),
+                 .player = RecordPlayer(game.found.archive, sequence->sequence)};
+    }
+
+    return rip::LibraryStub(game.code, HeapAddress(game.hook), game.game_streams ? &*game.game_streams : nullptr,
+                            first);
+}
+
 // Makes the set of `jobs`, runs each mini on the DS on each boot, and writes the set with the game's files
 // `stream_files` and the sets of its download-play programs, `programs`.
 int RipMinis(const std::string& input, const Game& game, std::vector<Job> jobs, const std::vector<Job>& stream_files,
              std::vector<ProgramParts> programs, const xsflib::cli::RipOptions& o,
              xsflib::cli::FileNameRegistries& names)
 {
-    const auto first_sequence = std::ranges::find(jobs, rip::SoundKind::kSequence, &Job::kind);
-    const uint32_t first_sound = first_sequence == jobs.end() ? 0 : ntr::rip::SoundId(first_sequence->sequence);
-    const std::optional<uint32_t> first_player =
-        first_sequence == jobs.end() ? std::nullopt : RecordPlayer(game.found.archive, first_sequence->sequence);
-    const rip::SdatStub stub =
-        rip::BuildSdatStub(game.code, game.hook.heap->address, first_sound, rip::SoundKind::kSequence, first_player);
+    const rip::SdatStub stub = LibraryStub(game, jobs);
     Library library;
     if (const std::optional<std::string> problem = MakeLibrary(game, stub, jobs, library))
     {
-        return Refuse(input, "2sfrip can't rip this game: " + *problem);
+        return RefuseGame(input, *problem);
     }
 
     const rip::SdatSet& set = library.set;
-    std::fprintf(stderr, "the hook at %.3f s, the sound heap at %08X with %u bytes free, the library %zu bytes\n",
-                 game.hook.seconds, game.hook.heap->address, game.hook.heap->free, set.image.size());
+    if (game.hook.heap)
+    {
+        std::fprintf(stderr, "the hook at %.3f s, the sound heap at %08X with %u bytes free, the library %zu bytes\n",
+                     game.hook.seconds, game.hook.heap->address, game.hook.heap->free, set.image.size());
+    }
+    else
+    {
+        std::fprintf(stderr, "the hook at %.3f s, no sound heap, the library %zu bytes\n", game.hook.seconds,
+                     set.image.size());
+    }
     ReportBootFiles(game, library);
 
     std::string missing;
     std::optional<std::map<uint32_t, uint32_t>> offsets = StreamOffsets(game, set, jobs, missing);
     if (!offsets)
     {
-        return Refuse(input, "2sfrip can't rip this game: the library's sound archive has no place for " + missing);
+        return RefuseGame(input, "the library's sound archive has no place for " + missing);
     }
 
     const SetRun run{.rom = game.rom,
                      .set = set,
                      .code = game.code,
-                     .heap = game.hook.heap->address,
+                     .heap = HeapAddress(game.hook),
                      .archive_file = game.found.file_id,
                      .archive = game.found.archive,
                      .boots = library.boots,
@@ -1431,20 +1577,21 @@ int RipMinis(const std::string& input, const Game& game, std::vector<Job> jobs, 
     const std::size_t failed = RunMinis(run, o.jobs, jobs);
     if (failed > 0)
     {
-        return Refuse(input, "2sfrip can't rip this game: " + std::to_string(failed) + " of " +
-                                 std::to_string(jobs.size()) + " minis don't play their sound on the DS");
+        return RefuseGame(input, std::to_string(failed) + " of " + std::to_string(jobs.size()) +
+                                     " minis don't play their sound on the DS");
     }
 
     DropSilent(jobs);
     ReportShared(jobs, rip::SoundKind::kSequence, "sequence", "sequences");
     ReportShared(jobs, rip::SoundKind::kStream, "stream", "streams");
+    ReportShared(jobs, rip::SoundKind::kGameStream, "song", "songs");
     if (jobs.empty() && stream_files.empty() && programs.empty())
     {
         return Refuse(input, "no sequence plays a note");
     }
 
     SetParts parts = MiniParts(run, jobs, o.lengths);
-    parts.files = StreamFiles(game.rom, game.found.archive, stream_files);
+    parts.files = StreamFiles(game.rom, game.found.archive, stream_files, parts.chains);
     parts.programs = std::move(programs);
 
     return WriteSet(input, game.rom, set.image, parts, o, names);
@@ -1461,10 +1608,13 @@ int RipSounds(const std::string& input, const Game& game, const xsflib::cli::Rip
 
     std::size_t archived = 0;
     std::size_t silent_streams = 0;
+    std::size_t silent_songs = 0;
     std::vector<Job> jobs = SequenceJobs(game.code, archive, music, o, sdat.effects, archived);
-    std::vector<Job> streams = StreamJobs(game.code, archive, o, silent_streams);
+    std::vector<Job> streams = StreamJobs(game.code, archive, o, SongStreams(game.game_streams), silent_streams);
+    std::vector<Job> game_streams = GameStreamJobs(game.game_streams, o, silent_songs);
     if (o.list)
     {
+        std::ranges::move(game_streams, std::back_inserter(jobs));
         std::ranges::move(streams, std::back_inserter(jobs));
         ListSounds(game.code, archive, music, jobs, game.code.left_out,
                    sdat.stream_files || rip::StartsStreams(game.code), game.game_streams);
@@ -1490,11 +1640,16 @@ int RipSounds(const std::string& input, const Game& game, const xsflib::cli::Rip
         std::fprintf(stderr, "%zu streams make no sound and are left out\n", silent_streams);
     }
 
+    if (silent_songs > 0)
+    {
+        std::fprintf(stderr, "%zu songs make no sound and are left out\n", silent_songs);
+    }
+
     // The streams: minis, or with --stream-files the game's files beside the set.
     std::vector<Job> stream_files;
     if (sdat.stream_files)
     {
-        if (streams.empty() && GameStreamJobs(game.game_streams, o).empty())
+        if (streams.empty() && game_streams.empty())
         {
             std::fprintf(stderr, "warning: --stream-files writes nothing: the rip has no streams\n");
         }
@@ -1508,14 +1663,16 @@ int RipSounds(const std::string& input, const Game& game, const xsflib::cli::Rip
         streams.clear();
     }
 
-    // The game streams that the game's play routine starts: minis, or with --stream-files the game's files.
-    std::vector<Job> game_streams = GameStreamJobs(game.game_streams, o);
+    // The game streams that the game's play routine starts, before the other streams: minis, or with --stream-files the
+    // game's files.
     if (sdat.stream_files)
     {
-        std::ranges::move(game_streams, std::back_inserter(stream_files));
+        stream_files.insert(stream_files.begin(), std::make_move_iterator(game_streams.begin()),
+                            std::make_move_iterator(game_streams.end()));
         game_streams.clear();
     }
-    std::ranges::move(game_streams, std::back_inserter(streams));
+    streams.insert(streams.begin(), std::make_move_iterator(game_streams.begin()),
+                   std::make_move_iterator(game_streams.end()));
 
     std::ranges::move(streams, std::back_inserter(jobs));
     for (std::size_t i = 0; i < jobs.size(); i++)
@@ -1530,9 +1687,9 @@ int RipSounds(const std::string& input, const Game& game, const xsflib::cli::Rip
 
     if (jobs.empty())
     {
-        return WriteSet(input, game.rom, {},
-                        {.files = StreamFiles(game.rom, archive, stream_files), .programs = std::move(*programs)}, o,
-                        names);
+        SetParts parts{.programs = std::move(*programs)};
+        parts.files = StreamFiles(game.rom, archive, stream_files, parts.chains);
+        return WriteSet(input, game.rom, {}, parts, o, names);
     }
 
     return RipMinis(input, game, std::move(jobs), stream_files, std::move(*programs), o, names);
@@ -1542,30 +1699,24 @@ int RipSounds(const std::string& input, const Game& game, const xsflib::cli::Rip
 int RipDsImage(const std::string& input, const ntr::Rom& rom, const xsflib::cli::RipOptions& o, const SdatOptions& sdat,
                xsflib::cli::FileNameRegistries& names)
 {
-    if (!rip::FindSoundArchive(rom, rip::EveryFile(rom)))
+    const std::optional<rip::SoundArchive> any_archive = rip::FindSoundArchive(rom, rip::EveryFile(rom), false);
+    if (!any_archive)
     {
         return Refuse(input, "2sfrip doesn't support this game (game code " + rom.Header().game_code +
-                                 "): it has no sound archive (SDAT) with sequences at a file's start");
+                                 "): it has no sound archive (SDAT) with sequences or streams at a file's start");
     }
 
     std::string error;
-    const std::optional<rip::SdatCode> code = rip::FindSdatCode(rom, error);
+    const std::optional<rip::SdatCode> code = rip::FindSdatCode(rom, error, rip::HasSequences(any_archive->archive));
     if (!code)
     {
-        return Refuse(input, "2sfrip can't rip this game: " + error);
+        return RefuseGame(input, error);
     }
 
     const std::optional<std::vector<rip::Program>> programs = rip::FindPrograms(rom, error);
     if (!programs)
     {
         return Refuse(input, "2sfrip can't rip this game's download-play program: " + error);
-    }
-
-    error.clear();
-    const std::optional<rip::GameStreams> game_streams = rip::FindGameStreams(rom, error);
-    if (!error.empty())
-    {
-        return Refuse(input, "2sfrip can't rip this game's streams: " + error);
     }
 
     // The game's state at the hook on each boot (rip/boots.h), on the whole image with the patches of the game's code,
@@ -1579,19 +1730,30 @@ int RipDsImage(const std::string& input, const ntr::Rom& rom, const xsflib::cli:
     {
         const rip::HookState& boot = hooks.emplace_back(
             rip::RunOnBoot(backup, [&] { return rip::BootToHook(boot_rom, code->update, backup, code->heap_word); }));
-        if (const std::optional<std::string> problem = rip::HookProblem(boot, hooks.front().heap))
+        if (const std::optional<std::string> problem =
+                rip::HookProblem(boot, hooks.front().heap, rip::StartsSequences(*code)))
         {
-            return Refuse(input, "2sfrip can't rip this game: " + *problem + rip::OnBoot(backup));
+            return RefuseGame(input, *problem + rip::OnBoot(backup));
         }
     }
 
+    // An image with an archive of sequences requires one at the hook (rip::FindSoundArchive).
     const rip::HookState& hook = hooks.front();
-    const std::optional<rip::SoundArchive> found = rip::FindSoundArchive(rom, hook.files);
+    const bool sequences_required = rip::HasSequences(any_archive->archive);
+    const std::optional<rip::SoundArchive> found = rip::FindSoundArchive(rom, hook.files, sequences_required);
     if (!found)
     {
-        return Refuse(input,
-                      "2sfrip can't rip this game: it reads no sound archive with sequences before its first call of "
-                      "the sound library's update");
+        const std::string kinds = sequences_required ? "sequences" : "sequences or streams";
+        return RefuseGame(
+            input, "it reads no sound archive with " + kinds + " before its first call of the sound library's update");
+    }
+
+    // The streams that the game starts through its code (rip/game_streams.h), with the archive that it opened.
+    error.clear();
+    const std::optional<rip::GameStreams> game_streams = rip::FindGameStreams(rom, &*found, error);
+    if (!error.empty())
+    {
+        return Refuse(input, "2sfrip can't rip this game's streams: " + error);
     }
 
     // A game in the table of games sizes its start blocks by its sound archive. Its states may not fit.
@@ -1601,7 +1763,7 @@ int RipDsImage(const std::string& input, const ntr::Rom& rom, const xsflib::cli:
         set_code.start_block = rip::StartBlockBytes(set_code, found->archive);
         if (const std::optional<std::string> problem = rip::StubSizeProblem(set_code))
         {
-            return Refuse(input, "2sfrip can't rip this game: " + *problem);
+            return RefuseGame(input, *problem);
         }
     }
 

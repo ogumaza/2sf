@@ -15,6 +15,7 @@
 #include <string_view>
 #include <utility>
 
+#include "ntdlib/ntr/code.h"
 #include "ntdlib/ntr/rom.h"
 
 #include "rip/arm_code.h"
@@ -136,7 +137,7 @@ struct GameStartEntry
     std::optional<StubCall> wait;
     std::span<const GamePatch> patches;
     std::optional<uint32_t> heap_word;
-    std::span<const GameWord> words;
+    std::span<const ntdlib::ntr::GameWord> words;
     std::span<const GameStateEntry> states = {};
     std::span<const TrackStateEntry> track_states = {};
     TrackRoutines track_routines = {};

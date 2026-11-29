@@ -3,8 +3,9 @@
 // Tests the streams' parts of a set (rip/stream_set.h): the search for the start of a stream on a binary that the ARM
 // assembler writes, the labels, the files and the rule for sound of an archive's streams, the first stream of each
 // record (rip/sdat_set.h), the start of a stream's channels with and without a rate and with buffers that the player
-// fills after the start, the rule for the lists after a stream's start, the run of a stream's mini with a backup memory
-// and with a list after the start, the checks of a stream mini's runs, and a stream's timing.
+// fills after the start, the rule for the lists after a stream's start, the start of a stream whose player keeps its
+// channels open (the played head), the run of a stream's mini with a backup memory, with a list after the start and
+// with a played head, the checks of a stream mini's runs, and a stream's timing.
 
 #include "rip/stream_set.h"
 
@@ -13,23 +14,29 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
 #include <optional>
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "ntdlib/arm/assembler.h"
 #include "ntdlib/ntr/code.h"
 #include "ntdlib/ntr/length_model.h"
+#include "ntdlib/ntr/machine.h"
+#include "ntdlib/ntr/main_memory.h"
 #include "ntdlib/ntr/rom.h"
 #include "ntdlib/ntr/snd/driver.h"
 #include "ntdlib/ntr/sound.h"
 #include "ntdlib/sdat/files.h"
 #include "ntdlib/sdat/formats.h"
 #include "ntdlib/sdat/layout.h"
+#include "xsflib/bytes.h"
 #include "xsflib/rip/length.h"
 #include "xsflib/testing/check.h"
 
@@ -673,6 +680,320 @@ void TestStartListLevel()
     Check(!error_of(std::nullopt, 90), "a first level in a later list");
 }
 
+// The rule after the start of a stream whose player keeps its channels open (ChannelStart::silence_ends and others):
+// a volume of 0 or a stop passes only where the stream may end, and ends it. A level above 0 after that end fails, and
+// so does a level above 0 for another open channel of the player. A volume of 0 for another channel passes.
+void TestReadCommandsAfterPlayedHead()
+{
+    using ntdlib::ntr::snd::CommandId;
+    const auto error_of = [](const std::vector<std::pair<ntdlib::ntr::snd::Command, bool>>& commands)
+    {
+        twosf::rip::ChannelStart start;
+        start.started = true;
+        start.hardware = {10, 11};
+        start.timer = 0x200;
+        start.level = twosf::rip::ChannelLevel{.volume = 127};
+        start.others = {12, 13};
+        start.silence_ends = true;
+        std::optional<std::string> error;
+        const auto fail = [&error](std::string message)
+        {
+            error = error.value_or(std::move(message));
+        };
+
+        for (const auto& [command, may_end] : commands)
+        {
+            twosf::rip::ReadCommandsAfterStart(std::vector{command}, start, may_end, fail);
+        }
+
+        return error;
+    };
+    const ntdlib::ntr::snd::Command silence = Command(CommandId::kChannelVolume, {0xC00, 0, 0, 0});
+    const ntdlib::ntr::snd::Command level = Command(CommandId::kChannelVolume, {0xC00, 127, 0, 0});
+    const ntdlib::ntr::snd::Command stop = Command(CommandId::kStopTimer, {0xC00, 0, 0, 0});
+
+    const std::string prefix = "a driver command after the start ";
+    Check(error_of({{level, false}, {silence, true}}) == std::nullopt,
+          "the start's level, then a volume of 0 at the end");
+    Check(error_of({{silence, false}}) == prefix + "silences one of the stream's channels",
+          "a volume of 0 before the end");
+    Check(error_of({{silence, true}, {level, true}}) ==
+              prefix + "sounds one of the stream's channels after the stream's end",
+          "a level after a volume of 0 at the end");
+    Check(error_of({{stop, true}, {level, true}}) ==
+              prefix + "sounds one of the stream's channels after the stream's end",
+          "a level after a stop at the end");
+    Check(error_of({{Command(CommandId::kChannelVolume, {0xC00, 100, 0, 0}), false}}) ==
+              prefix + "sets a second level for the stream's channels",
+          "another level than the start's");
+    Check(error_of({{Command(CommandId::kChannelVolume, {0x1000, 127, 0, 0}), false}}) ==
+              prefix + "sounds another channel of the stream player",
+          "a level above 0 for another open channel");
+    Check(!error_of({{Command(CommandId::kChannelVolume, {0x3000, 0, 0, 0}), false},
+                     {Command(CommandId::kChannelVolume, {0x4000, 127, 0, 0}), false}}),
+          "a volume of 0 for the other open channels, and a level for a channel that isn't open");
+}
+
+// Sample `sample` of a made ring of `samples` 16-bit samples, wrapping at `samples`: (sample % samples + 1) * 100.
+int16_t RingSample(uint32_t sample, uint32_t samples)
+{
+    return static_cast<int16_t>((sample % samples + 1) * 100);
+}
+
+// A ring of `samples` 16-bit samples at `address` in `memory`, main memory: sample i is RingSample(i + shift).
+void FillRing(std::vector<uint8_t>& memory, uint32_t address, uint32_t samples, uint32_t shift = 0)
+{
+    for (uint32_t i = 0; i < samples; i++)
+    {
+        const auto value = static_cast<uint16_t>(RingSample(i + shift, samples));
+        xsflib::StoreLe16(&memory[address - ntdlib::ntr::kMainMemory + 2 * i], value);
+    }
+}
+
+// The head of FillRing's samples from `first`, `count` of them, wrapping at `samples`.
+std::vector<uint8_t> RingHead(uint32_t first, uint32_t count, uint32_t samples)
+{
+    std::vector<uint8_t> head;
+    for (uint32_t i = 0; i < count; i++)
+    {
+        xsflib::AppendLe16(head, static_cast<uint16_t>(RingSample(first + i, samples)));
+    }
+
+    return head;
+}
+
+// PlayedHeads: a head counts as played when an open channel at a level above 0 plays its first sample and its data
+// contains the head, wrapping around the loop; a sample passed since the last call counts. Once every channel with a
+// head is played, the start is the earliest start that a head gives after its offset. The start fails for one buffer
+// where the stream has two channels, for two levels, for starts more than a sample apart, and for another open channel
+// above volume 0. A channel at volume 0 plays nothing, and so does a channel that waits for its first sample.
+void TestPlayedHeads()
+{
+    using Open = twosf::rip::PlayedHeads::Open;
+    constexpr uint32_t kRing = 0x02001000;
+    constexpr uint32_t kOtherRing = 0x02002000;
+    constexpr uint32_t kSamples = 64;
+    constexpr uint32_t kTimer = 0x200;
+    constexpr uint64_t kSampleClocks = 2 * kTimer;
+    std::vector<uint8_t> memory(ntdlib::ntr::kMainMemorySize);
+    FillRing(memory, kRing, kSamples);
+    FillRing(memory, kOtherRing, kSamples);
+    const twosf::rip::ChannelSetup ring = {
+        .data = kRing, .bytes = 2 * kSamples, .timer = kTimer, .format = 1, .loops = true};
+    twosf::rip::ChannelSetup other_ring = ring;
+    other_ring.data = kOtherRing;
+    const auto open =
+        [](uint32_t channel, const twosf::rip::ChannelSetup& setup, uint32_t position, uint32_t volume = 127)
+    {
+        return Open{.channel = channel, .setup = setup, .position = position, .level = {.volume = volume}};
+    };
+    // A stereo stream whose heads start at sample 60 (wrapping) and 10 of the rings, after 60 and 10 samples.
+    const std::vector<std::vector<uint8_t>> heads = {RingHead(60, 16, kSamples), RingHead(60, 16, kSamples),
+                                                     RingHead(10, 16, kSamples), RingHead(10, 16, kSamples)};
+    const std::vector<uint32_t> offsets = {60, 60, 10, 10};
+
+    // The rings contain the stream from its sample 0 at their sample 0. The second channel's head plays at sample 10,
+    // at clock 100,000, and the first channel's at sample 60, 50 samples later. Channel 12 stays at volume 0.
+    twosf::rip::PlayedHeads played(heads, offsets);
+    const std::vector<Open> before = {open(10, ring, 9), open(11, other_ring, 9), open(12, ring, 9, 0)};
+    const std::vector<Open> first = {open(10, ring, 10), open(11, other_ring, 10), open(12, ring, 10, 0)};
+    const std::vector<Open> second = {open(10, ring, 60), open(11, other_ring, 60), open(12, ring, 60, 0)};
+    const bool none = played.Add(memory, before, 100000 - kSampleClocks);
+    const bool one = played.Add(memory, first, 100000);
+    const bool both = played.Add(memory, second, 100000 + 50 * kSampleClocks);
+    twosf::rip::ChannelStart start;
+    const std::variant<uint64_t, std::string> result = played.Start(second, start);
+
+    Check(!none && !one && both, "every channel of the stream must be played");
+    Check(std::holds_alternative<uint64_t>(result) && std::get<uint64_t>(result) == 100000 - 10 * kSampleClocks,
+          "the start: the head's play less its offset");
+    Check(start.started && start.hardware == std::set<uint32_t>{10, 11} && start.others == std::set<uint32_t>{12} &&
+              start.timer == kTimer && start.level == twosf::rip::ChannelLevel{.volume = 127} && !start.silence_ends,
+          "the start's channels, timer, level and others");
+
+    // A sample passed since the last call counts: a mono stream's head at sample 10.
+    const std::vector<std::vector<uint8_t>> equal = {RingHead(10, 16, kSamples), RingHead(10, 16, kSamples)};
+    twosf::rip::PlayedHeads equal_played(equal, {10, 10});
+    equal_played.Add(memory, std::vector{open(10, ring, 8)}, 0);
+    Check(equal_played.Add(memory, std::vector{open(10, ring, 11)}, kSampleClocks),
+          "a head passed since the last call");
+
+    // A started channel's place is 0 while it waits for its first sample: the head at sample 0 plays once it has
+    // started, 3 samples later.
+    const std::vector<std::vector<uint8_t>> at_start = {RingHead(0, 16, kSamples), RingHead(0, 16, kSamples)};
+    twosf::rip::PlayedHeads waiting(at_start, {0, 0});
+    Open wait = open(10, ring, 0);
+    wait.started = false;
+    const bool during_wait = waiting.Add(memory, std::vector{wait}, 1000);
+    const bool after_wait = waiting.Add(memory, std::vector{open(10, ring, 0)}, 1000 + 3 * kSampleClocks);
+    twosf::rip::ChannelStart waited;
+    const std::variant<uint64_t, std::string> waited_start = waiting.Start(std::vector{open(10, ring, 0)}, waited);
+    Check(!during_wait && after_wait && std::holds_alternative<uint64_t>(waited_start) &&
+              std::get<uint64_t>(waited_start) == 1000 + 3 * kSampleClocks,
+          "a channel that waits for its first sample");
+
+    // The failures. The third ring contains the second ring's samples 10 later: its sample 10 holds the head of the
+    // second channel at the stream's sample 10.
+    constexpr uint32_t kThirdRing = 0x02003000;
+    FillRing(memory, kThirdRing, kSamples, 10);
+    twosf::rip::ChannelSetup third_ring = ring;
+    third_ring.data = kThirdRing;
+    const auto start_error = [&](std::vector<Open> now, const std::vector<std::vector<uint8_t>>& stream_heads,
+                                 const std::vector<uint32_t>& stream_offsets)
+    {
+        twosf::rip::PlayedHeads stream_played(stream_heads, stream_offsets);
+        if (!stream_played.Add(memory, now, 100000))
+        {
+            return std::string("not played");
+        }
+
+        twosf::rip::ChannelStart failed;
+        const std::variant<uint64_t, std::string> failure = stream_played.Start(now, failed);
+        return std::holds_alternative<std::string>(failure) ? std::get<std::string>(failure) : std::string();
+    };
+    const std::vector<std::vector<uint8_t>> two = {RingHead(10, 16, kSamples), RingHead(10, 16, kSamples),
+                                                   RingHead(20, 16, kSamples), RingHead(20, 16, kSamples)};
+    const std::vector<uint32_t> at_10 = {10, 10, 10, 10};
+    const std::vector<Open> together = {open(10, ring, 10), open(11, third_ring, 10)};
+    const std::vector<std::vector<uint8_t>> equal_heads(4, RingHead(10, 16, kSamples));
+    Check(start_error(together, two, at_10).empty(), "two channels that start together");
+    Check(start_error({open(10, ring, 10), open(11, third_ring, 10), open(12, ring, 0, 1)}, two, at_10) ==
+              "another channel of the stream player sounds at the stream's start",
+          "another open channel above volume 0");
+    Check(start_error({open(10, ring, 10), open(11, ring, 10)}, equal_heads, at_10) ==
+              "the stream's channels play 1 buffers, and the stream has 2 channels",
+          "one buffer for two channels");
+    Check(start_error({open(10, ring, 10), open(11, third_ring, 10, 100)}, two, at_10) ==
+              "the stream's channels play at different levels",
+          "two levels");
+    Check(start_error(together, two, {10, 10, 12, 12}) == "the stream's channels start more than a sample apart",
+          "starts two samples apart");
+    Check(start_error({open(10, ring, 10, 0), open(11, third_ring, 10)}, two, at_10) == "not played",
+          "a channel at volume 0 plays nothing");
+    Check(start_error({open(10, ring, 10), open(11, third_ring, 11)}, two, at_10) == "not played",
+          "a channel past its head's first sample, with no earlier call");
+}
+
+// PlayedHeads::Start fails where a channel that played a head has closed, and where the channels play at different
+// timers. Hold keeps a list's commands only once a head has been played.
+void TestPlayedHeadsCloseAndHold()
+{
+    using Open = twosf::rip::PlayedHeads::Open;
+    using ntdlib::ntr::snd::CommandId;
+    constexpr uint32_t kRing = 0x02001000;
+    constexpr uint32_t kOtherRing = 0x02002000;
+    constexpr uint32_t kSamples = 64;
+    std::vector<uint8_t> memory(ntdlib::ntr::kMainMemorySize);
+    FillRing(memory, kRing, kSamples);
+    FillRing(memory, kOtherRing, kSamples, 10);
+    const twosf::rip::ChannelSetup ring = {
+        .data = kRing, .bytes = 2 * kSamples, .timer = 0x200, .format = 1, .loops = true};
+    twosf::rip::ChannelSetup other_ring = ring;
+    other_ring.data = kOtherRing;
+    twosf::rip::ChannelSetup slower = other_ring;
+    slower.timer = 0x400;
+    const auto open = [](uint32_t channel, const twosf::rip::ChannelSetup& setup, uint32_t position)
+    {
+        return Open{.channel = channel, .setup = setup, .position = position, .level = {.volume = 127}};
+    };
+    const std::vector<std::vector<uint8_t>> heads = {RingHead(10, 16, kSamples), RingHead(10, 16, kSamples),
+                                                     RingHead(20, 16, kSamples), RingHead(20, 16, kSamples)};
+    const std::vector<uint32_t> offsets = {10, 10, 10, 10};
+    const auto start_error = [&](const std::vector<Open>& played, const std::vector<Open>& at_start)
+    {
+        twosf::rip::PlayedHeads heads_played(heads, offsets);
+        heads_played.Add(memory, played, 100000);
+        twosf::rip::ChannelStart start;
+        const std::variant<uint64_t, std::string> result = heads_played.Start(at_start, start);
+        return std::holds_alternative<std::string>(result) ? std::get<std::string>(result) : std::string();
+    };
+    const std::vector<Open> both = {open(10, ring, 10), open(11, other_ring, 10)};
+    const ntdlib::ntr::snd::Command level = {.id = CommandId::kChannelVolume, .args = {0xC00, 127, 0, 0}};
+    twosf::rip::PlayedHeads held(heads, offsets);
+
+    held.Hold(std::vector{level});
+    const std::size_t before = held.Held().size();
+    held.Add(memory, std::vector{open(10, ring, 10)}, 100000);
+    held.Hold(std::vector{level, level});
+
+    Check(start_error(both, both).empty(), "both channels open at the start");
+    Check(start_error(both, {open(10, ring, 10)}) == "one of the stream's channels closes before the stream's start",
+          "a channel that closes");
+    Check(start_error({open(10, ring, 10), open(11, slower, 10)}, {open(10, ring, 10), open(11, slower, 10)}) ==
+              "the stream's channels play at different rates",
+          "two timers");
+    Check(before == 0 && held.Held().size() == 2, "Hold keeps the commands from the first played head on");
+}
+
+// SetHeadsFromSamples: each head starts at the channel's first sample that isn't the silence, twice, with its offset.
+// A channel that is silence throughout keeps its first samples at offset 0, and a short channel gives a short head.
+void TestSetHeadsFromSamples()
+{
+    std::vector<int16_t> late(300, 32);
+    late[100] = 500;
+    late[101] = -500;
+    const std::vector<int16_t> silent(300, 32);
+    const std::vector<int16_t> short_channel = {32, 7, 8};
+    twosf::rip::StreamSegment segment;
+
+    twosf::rip::SetHeadsFromSamples(segment, std::vector{late, silent, short_channel}, 32);
+
+    std::vector<uint8_t> late_head;
+    for (std::size_t i = 100; i < 300; i++)
+    {
+        xsflib::AppendLe16(late_head, static_cast<uint16_t>(late[i]));
+    }
+    std::vector<uint8_t> silent_head;
+    for (std::size_t i = 0; i < twosf::rip::kStreamHeadSamples; i++)
+    {
+        xsflib::AppendLe16(silent_head, 32);
+    }
+    const bool six = segment.heads.size() == 6;
+    Check(six && segment.head_offsets == std::vector<uint32_t>{100, 100, 0, 0, 1, 1},
+          "two heads for each channel, with their offsets");
+    Check(six && segment.heads[0] == late_head && segment.heads[1] == late_head,
+          "a head from the first sample that isn't the silence, to the channel's end");
+    Check(six && segment.heads[2] == silent_head, "a channel of silence keeps its first samples");
+    Check(six && segment.heads[4] == std::vector<uint8_t>{7, 0, 8, 0}, "a short channel");
+}
+
+// HeadChannelsAt finds a head at its offset in the data's loop, wrapping around to the data's start, and at the data's
+// start without an offset. A head at another place doesn't count.
+void TestHeadChannelsAt()
+{
+    constexpr uint32_t kRing = 0x02001000;
+    constexpr uint32_t kSamples = 64;
+    std::vector<uint8_t> memory(ntdlib::ntr::kMainMemorySize);
+    FillRing(memory, kRing, kSamples);
+    const twosf::rip::ChannelSetup ring = {
+        .data = kRing, .bytes = 2 * kSamples, .timer = 0x200, .format = 1, .loops = true};
+    const std::vector<std::vector<uint8_t>> heads = {RingHead(60, 16, kSamples), RingHead(60, 16, kSamples),
+                                                     RingHead(0, 16, kSamples), RingHead(0, 16, kSamples)};
+
+    const std::set<uint32_t> wrapped =
+        twosf::rip::HeadChannelsAt(memory, ring, heads, std::vector<uint32_t>{124, 124, 0, 0});
+    const std::set<uint32_t> no_offsets = twosf::rip::HeadChannelsAt(memory, ring, heads);
+    const std::set<uint32_t> elsewhere =
+        twosf::rip::HeadChannelsAt(memory, ring, heads, std::vector<uint32_t>{59, 59, 1, 1});
+
+    Check(wrapped == std::set<uint32_t>{0, 1}, "a head at 124 samples, 60 in the loop, wraps around");
+    Check(no_offsets == std::set<uint32_t>{1}, "without offsets, only the head at the data's start");
+    Check(elsewhere.empty(), "heads at other places");
+}
+
+// StreamMayEnd: a stream without a loop may end once its samples have played, at two system clocks a timer tick.
+void TestStreamMayEnd()
+{
+    twosf::rip::StreamTarget target;
+    target.samples = 100;
+    twosf::rip::StreamTarget looped = target;
+    looped.loop = true;
+
+    Check(!twosf::rip::StreamMayEnd(target, 1000, 0x200, 1000 + 100 * 0x400 - 1), "before the samples' end");
+    Check(twosf::rip::StreamMayEnd(target, 1000, 0x200, 1000 + 100 * 0x400), "at the samples' end");
+    Check(!twosf::rip::StreamMayEnd(looped, 1000, 0x200, 1000000000), "a loop never ends");
+}
+
 // An ARM7 binary that turns the sound unit on, starts channel 6 on a looped buffer of 8-bit samples and halts for good.
 // With `tone`, the buffer is a square wave and the output changes from the start. Without it, the buffer contains zeros
 // and the output stays the same.
@@ -760,6 +1081,9 @@ void TestRunStreamMiniWithBackup()
           "the run without one doesn't: " + without.error.value_or(""));
 }
 
+// The error of a stream mini's run with no stream player that reads the stream's file again.
+constexpr std::string_view kNoRefill = "the stream player reads nothing more of the stream's file after the start";
+
 // RunStreamMini reports whether the sound unit's output changes after the channels start (rip::BootsError). The ARM7
 // starts channel 6 on a square wave or on zeros. Neither run has a stream player that reads the file again.
 void TestRunStreamMiniSounded()
@@ -775,10 +1099,9 @@ void TestRunStreamMiniSounded()
     const twosf::rip::StreamRun silent =
         twosf::rip::RunStreamMini(quiet, 0, archive, 0, {}, 1.0, twosf::testing::TestBackup());
 
-    const std::string no_refill = "the stream player reads nothing more of the stream's file after the start";
-    Check(sounds.error == no_refill && sounds.sounded,
+    Check(sounds.error == kNoRefill && sounds.sounded,
           "the run with a square wave sounds: " + sounds.error.value_or(""));
-    Check(silent.error == no_refill && !silent.sounded,
+    Check(silent.error == kNoRefill && !silent.sounded,
           "the run with zeros stays silent: " + silent.error.value_or(""));
 }
 
@@ -796,14 +1119,14 @@ void TestRunStreamMiniHeadsAfterStart()
     {
         twosf::rip::StreamTarget target = twosf::rip::ArchiveStreamTarget(rom, archive, 0, {});
         target.heads_after_start = true;
-        target.heads.assign(2, std::vector<uint8_t>(0x200, head_byte));
+        target.segments.front().heads.assign(2, std::vector<uint8_t>(0x200, head_byte));
         return twosf::rip::RunStreamMini(image, 0, archive, target, 1.0, twosf::testing::TestBackup()).error;
     };
 
     const std::optional<std::string> filled = run(0);
     const std::optional<std::string> never = run(0x5A);
 
-    Check(filled == "the stream player reads nothing more of the stream's file after the start",
+    Check(filled == kNoRefill,
           "a buffer that starts with the heads: " + filled.value_or(""));
     Check(never == "the stream's channels don't play the stream: their buffers never start with the stream's samples",
           "a buffer that never starts with the heads: " + never.value_or(""));
@@ -873,6 +1196,377 @@ void TestRunStreamMiniAfterStart()
           "the level of the start list again passes: " + kept_error.value_or(""));
 }
 
+// The format and the repeat of a setup's fourth argument: a loop of 16-bit samples.
+constexpr uint32_t kLoopedPcm16 = 1u << 24 | 1u << 26;
+
+// The ticks of a sample of the timer of RingImage's channel, and the system's clocks of a sample.
+constexpr uint32_t kRingTimer = 0x1000;
+constexpr uint64_t kRingSampleClocks = 2 * kRingTimer;
+
+// The SOUNDxCNT of an open channel: started, looped, 16-bit samples, at the centre, at full volume.
+constexpr uint32_t kOpen = 0xA840007F;
+
+// The check of the card's reads for a run of a made image, which reads no card.
+void NoReads(ntdlib::ntr::Machine& /*machine*/, const std::function<void(std::string)>& /*fail*/) {}
+
+// An image whose ARM7 starts channel 6 with `control` on `ring`, an even number of 16-bit samples, at a timer of
+// kRingTimer ticks, after a count down from `delay` (Channel6Arm7), and whose ARM9 sends the driver's setup of that
+// channel at the boot, then halts: the format, the repeat and the loop's start of `setup_format`, with the ring as its
+// data. The ARM7 doesn't run the driver: the command only gives the setup that the run reads.
+std::vector<uint8_t> RingImage(std::span<const int16_t> ring, uint32_t control, uint32_t setup_format = kLoopedPcm16,
+                               uint32_t delay = 0)
+{
+    using ntdlib::ntr::snd::CommandId;
+    constexpr uint32_t kList = twosf::testing::kArm9Base + 0x400;
+    constexpr uint32_t kRing = twosf::testing::kArm7Base + 0x100; // Channel6Arm7's buffer
+    constexpr int kTimerShift = 16;
+
+    std::vector<uint32_t> words;
+    for (std::size_t i = 0; i + 1 < ring.size(); i += 2)
+    {
+        words.push_back(static_cast<uint16_t>(ring[i]) | uint32_t{static_cast<uint16_t>(ring[i + 1])} << 16);
+    }
+
+    arm::ArmAssembler a(twosf::testing::kArm9Base);
+    const int halt = a.NewLabel();
+    twosf::testing::EmitSendLists(a, {kList});
+    twosf::testing::EmitHaltForever(a, halt);
+    twosf::testing::EndCodeAt(a, kList);
+    twosf::testing::EmitList(a, kList,
+                             {{static_cast<uint32_t>(CommandId::kSetUpPcmChannel), 6 | kRingTimer << kTimerShift, kRing,
+                               static_cast<uint32_t>(words.size()), setup_format}});
+
+    return twosf::testing::ImageWithArm9(a.Finish(), {}, twosf::testing::Channel6Arm7(words, control, delay));
+}
+
+// RingImage on a ring of 128 16-bit samples (FillRing's).
+std::vector<uint8_t> OpenChannelImage(uint32_t control, uint32_t setup_format = kLoopedPcm16, uint32_t delay = 0)
+{
+    constexpr uint32_t kSamples = 128;
+    std::vector<int16_t> ring;
+    for (uint32_t i = 0; i < kSamples; i++)
+    {
+        ring.push_back(RingSample(i, kSamples));
+    }
+
+    return RingImage(ring, control, setup_format, delay);
+}
+
+// RunStreamMini with a target that sets `played_head` and `channels_open`: channel 6 stays open on its ring from the
+// boot on. A head that the channel plays at a level above 0 starts the stream after the hook, and the run then fails
+// only for the missing refills. The start comes from the head's play less its offset: a head at sample 40 and a head at
+// sample 0 give the same start, a whole number of passes of the ring apart. The run steps to the hook exactly: with the
+// hook four samples before the head's play, the start is the same pass's. A channel at volume 0 plays no head, and a
+// stereo stream fails with one open channel. A channel counts as open only where its SOUNDxCNT gives a loop of PCM16
+// and its timer runs, and its setup loops from the data's start. Without `channels_open`, a channel that opens after
+// the hook, as a start command opens it, starts the stream, and a stereo stream on one channel fails at its start.
+void TestRunStreamMiniPlayedHead()
+{
+    constexpr uint32_t kSilent = 0xA8400000;  // the same at volume 0
+    constexpr uint32_t kStopped = 0x2840007F; // the same, not started
+    constexpr uint32_t kPcm8 = 0x8840007F;    // started, looped, 8-bit samples
+    constexpr uint32_t kOnce = 0xB040007F;    // started, played once, 16-bit samples
+    constexpr uint32_t kLate = 0x80000;       // the count down before the channel opens: well past the hook
+    constexpr uint64_t kHook = twosf::rip::kRunStep;
+    constexpr double kSampleMs = kRingSampleClocks * 1000.0 / ntdlib::ntr::kSystemClockHz;
+    constexpr double kPassMs = 128 * kSampleMs;
+    const auto run = [](uint32_t control, uint32_t first, uint32_t channels, uint64_t hook = kHook,
+                        uint32_t setup_format = kLoopedPcm16, bool channels_open = true, uint32_t delay = 0)
+    {
+        const std::vector<uint8_t> image = OpenChannelImage(control, setup_format, delay);
+        twosf::rip::StreamTarget target;
+        target.played_head = true;
+        target.channels_open = channels_open;
+        target.channels = channels;
+        twosf::rip::StreamSegment& segment = target.segments.emplace_back();
+        for (uint32_t channel = 0; channel < channels; channel++)
+        {
+            segment.heads.insert(segment.heads.end(), 2, RingHead(first, 16, 128));
+            segment.head_offsets.insert(segment.head_offsets.end(), 2, first);
+        }
+        return twosf::rip::RunStreamMini(image, hook, target, 1.0, {}, NoReads);
+    };
+
+    const twosf::rip::StreamRun at_40 = run(kOpen, 40, 1);
+    const twosf::rip::StreamRun at_0 = run(kOpen, 0, 1);
+    const auto play_clock =
+        static_cast<uint64_t>(at_40.start_ms * ntdlib::ntr::kSystemClockHz / 1000.0) + 40 * kRingSampleClocks;
+    const twosf::rip::StreamRun near_hook = run(kOpen, 40, 1, play_clock - 4 * 1024);
+    const twosf::rip::StreamRun silent = run(kSilent, 40, 1);
+    const twosf::rip::StreamRun stereo = run(kOpen, 40, 2);
+    const std::vector<std::pair<std::string, std::optional<std::string>>> closed = {
+        {"PCM8", run(kPcm8, 40, 1).error},
+        {"a channel that plays once", run(kOnce, 40, 1).error},
+        {"a loop from word 4", run(kOpen, 40, 1, kHook, kLoopedPcm16 | 4).error},
+        {"a stopped timer", run(kStopped, 40, 1).error}};
+    const twosf::rip::StreamRun late_open = run(kOpen, 40, 1, kHook, kLoopedPcm16, true, kLate);
+    const twosf::rip::StreamRun late_started = run(kOpen, 40, 1, kHook, kLoopedPcm16, false, kLate);
+    const twosf::rip::StreamRun stereo_started = run(kOpen, 40, 2, kHook, kLoopedPcm16, false);
+
+    Check(at_40.error == kNoRefill && at_0.error == kNoRefill,
+          "the head plays: " + at_40.error.value_or("") + ", " + at_0.error.value_or(""));
+    const double apart = std::fmod(std::abs(at_40.start_ms - at_0.start_ms), kPassMs);
+    Check(at_40.start_ms > 0 && (apart <= kSampleMs || kPassMs - apart <= kSampleMs),
+          "the same start from either head: " + std::to_string(at_40.start_ms) + " and " +
+              std::to_string(at_0.start_ms) + " ms");
+    Check(near_hook.error == kNoRefill && std::abs(near_hook.start_ms - at_40.start_ms) <= kSampleMs,
+          "a head just after the hook: " + std::to_string(near_hook.start_ms) + " ms, " + near_hook.error.value_or(""));
+    Check(silent.error == "no channel of the stream player plays the stream's samples within 1 s of the boot",
+          "a channel at volume 0: " + silent.error.value_or(""));
+    Check(stereo.error == "the stream player keeps 1 of the stream's 2 channels open at the hook",
+          "one open channel for a stereo stream: " + stereo.error.value_or(""));
+    for (const auto& [name, error] : closed)
+    {
+        Check(error == "the stream player keeps 0 of the stream's 1 channels open at the hook",
+              name + " isn't open: " + error.value_or(""));
+    }
+    Check(late_open.error == "the stream player keeps 0 of the stream's 1 channels open at the hook",
+          "a channel that opens after the hook, for a player that keeps them open: " + late_open.error.value_or(""));
+    Check(late_started.error == kNoRefill && late_started.start_ms > kHook * 1000.0 / ntdlib::ntr::kSystemClockHz,
+          "a channel that opens after the hook: " + late_started.error.value_or(""));
+    Check(stereo_started.error == "the stream's channels play 1 buffers, and the stream has 2 channels",
+          "a stereo stream on one channel, without channels open at the hook: " + stereo_started.error.value_or(""));
+}
+
+// Sample `sample` of segment `number` of a made chain.
+int16_t ChainSample(uint32_t number, uint32_t sample)
+{
+    return static_cast<int16_t>((number + 1) * 1000 + sample);
+}
+
+// A segment of a made chain: `samples` samples (ChainSample), with the heads of its one channel (SetHeadsFromSamples)
+// and `rate`.
+twosf::rip::StreamSegment ChainSegment(uint32_t number, uint32_t samples, std::optional<double> rate = std::nullopt)
+{
+    std::vector<int16_t> channel;
+    for (uint32_t i = 0; i < samples; i++)
+    {
+        channel.push_back(ChainSample(number, i));
+    }
+
+    twosf::rip::StreamSegment segment;
+    twosf::rip::SetHeadsFromSamples(segment, std::vector<std::vector<int16_t>>{channel}, 0);
+    segment.samples = samples;
+    segment.rate = rate;
+
+    return segment;
+}
+
+// The samples of each segment of the made chains.
+constexpr uint32_t kChainSamples = 300;
+
+// The samples of `segments` of ChainSegment in turn, each of `samples`, with `gap` samples of 1 after the first.
+std::vector<int16_t> ChainRing(std::initializer_list<uint32_t> segments, uint32_t gap = 0,
+                               uint32_t samples = kChainSamples)
+{
+    std::vector<int16_t> ring;
+    for (const uint32_t number : segments)
+    {
+        for (uint32_t i = 0; i < samples; i++)
+        {
+            ring.push_back(ChainSample(number, i));
+        }
+        if (ring.size() == samples)
+        {
+            ring.insert(ring.end(), gap, 1);
+        }
+    }
+
+    return ring;
+}
+
+// SetChain gives a chain its samples and its loop from its order. TargetError refuses a target with no file, several
+// files with no order, an order past the segments or a loop past the order, samples or a loop that the order doesn't
+// give, a chain without the played head, a segment with other channels than the stream, and a chain at two rates. A
+// segment without a rate doesn't count.
+void TestChainTargets()
+{
+    twosf::rip::StreamTarget target;
+    target.segments = {ChainSegment(0, 100, 32728.0), ChainSegment(1, 50), ChainSegment(2, 30, 32728.0)};
+    target.channels = 1;
+    target.played_head = true;
+    twosf::rip::SetChain(target, {0, 1, 1, 2}, 1);
+    twosf::rip::StreamTarget mixed = target;
+    mixed.segments[2].rate = 16364.0;
+    twosf::rip::StreamTarget stereo = target;
+    stereo.channels = 2;
+    twosf::rip::StreamTarget no_head = target;
+    no_head.played_head = false;
+    twosf::rip::StreamTarget past = target;
+    past.order.push_back(3);
+    twosf::rip::StreamTarget loop_past = target;
+    loop_past.loop_entry = 4;
+    twosf::rip::StreamTarget unordered = target;
+    unordered.order.clear();
+    twosf::rip::StreamTarget single;
+    single.segments = {ChainSegment(0, 100)};
+    twosf::rip::StreamTarget by_hand = target;
+    by_hand.loop_start = 0;
+
+    const std::optional<std::string> error = twosf::rip::TargetError(target);
+
+    Check(target.samples == 230 && target.loop_start == 100 && target.loop, "a chain's samples and loop");
+    Check(!error, "a chain: " + error.value_or(""));
+    Check(!twosf::rip::TargetError(single), "a stream of one file");
+    Check(twosf::rip::TargetError(twosf::rip::StreamTarget{}) == "the stream has no file", "no file");
+    Check(twosf::rip::TargetError(unordered) == "the stream's files have no order of play", "no order");
+    const std::string past_error = "the chain's order names a segment or an entry that it doesn't have";
+    Check(twosf::rip::TargetError(past) == past_error && twosf::rip::TargetError(loop_past) == past_error,
+          "an order or a loop past the end");
+    Check(twosf::rip::TargetError(by_hand) == "the chain's samples and loop aren't those of its order (SetChain)",
+          "a loop start that isn't the order's");
+    Check(twosf::rip::TargetError(no_head) == "a chain's joins are found only by the heads that its channels play",
+          "a chain without the played head");
+    Check(twosf::rip::TargetError(stereo) == "segment 0 of the chain has 1 channels, and the stream has 2",
+          "a segment of other channels");
+    Check(twosf::rip::TargetError(mixed) ==
+              "the chain's segments play at 2 rates: a chain at several rates isn't "
+              "supported",
+          "a chain at two rates");
+}
+
+// ChainJoins on the open channels of single output samples: each join passes where its head plays at its place on the
+// stream's channel, and the loop's join after the last. A join one output sample late passes. A join on another
+// channel, a join while another open channel sounds, a join one and a half or two samples late and a join whose window
+// closes fail. The windows open 50 ms before each place.
+void TestChainJoins()
+{
+    using Open = twosf::rip::PlayedHeads::Open;
+    constexpr uint32_t kRing = 0x02001000;
+    constexpr uint32_t kTimer = 0x200;
+    constexpr uint64_t kSampleClocks = 2 * kTimer;
+    constexpr uint64_t kStart = 10000000;
+    constexpr auto kWindow = static_cast<uint64_t>(twosf::rip::kJoinWindowMs * ntdlib::ntr::kSystemClockHz / 1000.0);
+    std::vector<uint8_t> memory(ntdlib::ntr::kMainMemorySize);
+    const std::vector<int16_t> ring = ChainRing({0, 1});
+    for (std::size_t i = 0; i < ring.size(); i++)
+    {
+        xsflib::StoreLe16(&memory[kRing - ntdlib::ntr::kMainMemory + 2 * i], static_cast<uint16_t>(ring[i]));
+    }
+    const twosf::rip::ChannelSetup setup = {
+        .data = kRing, .bytes = static_cast<uint32_t>(2 * ring.size()), .timer = kTimer, .format = 1, .loops = true};
+    twosf::rip::StreamTarget target;
+    target.played_head = true;
+    target.channels = 1;
+    target.segments = {ChainSegment(0, kChainSamples), ChainSegment(1, kChainSamples)};
+    twosf::rip::SetChain(target, {0, 1}, 0);
+    twosf::rip::ChannelStart start;
+    start.hardware = {10};
+    start.timer = kTimer;
+    const auto open = [&setup](uint32_t channel, uint32_t position, uint32_t volume = 127)
+    {
+        return Open{.channel = channel, .setup = setup, .position = position, .level = {.volume = volume}};
+    };
+    const uint64_t first_place = kStart + kSampleClocks * kChainSamples;
+    const uint64_t loop_place = kStart + 2 * kSampleClocks * kChainSamples;
+    const auto error_at = [&](std::vector<Open> now, uint64_t clock)
+    {
+        twosf::rip::ChainJoins joins(target, start, kStart);
+        return joins.Add(memory, now, clock).value_or("");
+    };
+
+    twosf::rip::ChainJoins joins(target, start, kStart);
+    const std::optional<uint64_t> first_window = joins.WindowStart();
+    const std::optional<std::string> first = joins.Add(memory, std::vector{open(10, 300)}, first_place);
+    const std::optional<uint64_t> loop_window = joins.WindowStart();
+    const std::optional<std::string> loop = joins.Add(memory, std::vector{open(10, 0)}, loop_place);
+
+    Check(first_window == first_place - kWindow && loop_window == loop_place - kWindow, "the windows");
+    Check(!first && !loop && !joins.WindowStart(), "the join and the loop at their places");
+    Check(joins.End() > loop_place + kWindow, "the end past the last window");
+    Check(error_at({open(11, 300)}, first_place) ==
+              "the chain's entry 1 (segment 1) plays on other channels than the "
+              "stream's start",
+          "a join on another channel");
+    Check(error_at({open(10, 300), open(12, 100)}, first_place) ==
+              "the chain's entry 1 (segment 1): another channel of the stream player sounds at the stream's start",
+          "a join while another open channel sounds");
+    Check(error_at({open(10, 300)}, first_place + twosf::rip::kSampleStep).empty(), "a join one output sample late");
+    Check(error_at({open(10, 300)}, first_place + 3 * twosf::rip::kSampleStep / 2) ==
+              "the chain's entry 1 (segment 1) plays 2 samples after its place",
+          "a join one and a half output samples late");
+    Check(error_at({open(10, 300)}, first_place + 2 * kSampleClocks) ==
+              "the chain's entry 1 (segment 1) plays 2 samples after its place",
+          "a join two samples late");
+    Check(error_at({open(10, 100)}, first_place + kWindow + 1) ==
+              "the chain's entry 1 (segment 1) doesn't play within 50 ms of its place, 300 samples after the stream's "
+              "start",
+          "a window that closes");
+}
+
+// RunStreamMini follows a chain (ChainJoins) on a ring that plays it: segment 0's head starts it, and each later entry
+// of the order, then the loop's, must play its head at the place that the samples before it give. A join at its place
+// passes, with a segment that the order names twice. A join late by 32 samples, a wrong segment, a missing loop and a
+// chain at two rates fail. A run with a backup memory checks the start alone. A chain whose loop returns after
+// kMiniPlaySeconds is followed to the loop.
+void TestRunStreamMiniChain()
+{
+    const auto run = [](std::initializer_list<uint32_t> ring_segments, std::vector<uint32_t> order,
+                        std::optional<std::size_t> loop_entry, uint32_t gap = 0, uint32_t hook_sample = 68,
+                        const ntdlib::ntr::BackupMemory& backup = {}, double second_rate = 0)
+    {
+        // The ring's rate: the setups at another rate don't count (ReadCommands).
+        constexpr double kRate = ntdlib::ntr::kSystemClockHz / 2.0 / kRingTimer;
+        const std::vector<uint8_t> image = RingImage(ChainRing(ring_segments, gap), kOpen);
+        twosf::rip::StreamTarget target;
+        target.played_head = true;
+        target.channels = 1;
+        target.segments = {ChainSegment(0, kChainSamples, kRate), ChainSegment(1, kChainSamples),
+                           ChainSegment(2, kChainSamples, second_rate == 0 ? kRate : second_rate)};
+        twosf::rip::SetChain(target, std::move(order), loop_entry);
+        return twosf::rip::RunStreamMini(image, hook_sample * kRingSampleClocks, target, 1.0, backup, NoReads);
+    };
+
+    const twosf::rip::StreamRun joined = run({0, 1}, {0, 1}, 0);
+    const twosf::rip::StreamRun three = run({0, 1, 2, 1, 2}, {0, 1, 2}, 1);
+    const twosf::rip::StreamRun twice = run({0, 0, 1}, {0, 0, 1}, 0, 0, 650);
+    const twosf::rip::StreamRun not_twice = run({0, 1, 1}, {0, 0, 1}, 0, 0, 650);
+    const twosf::rip::StreamRun late = run({0, 1}, {0, 1}, 0, 32);
+    const twosf::rip::StreamRun wrong = run({0, 2}, {0, 1}, 0);
+    const twosf::rip::StreamRun no_loop = run({0, 1, 2}, {0, 1}, 0);
+    const twosf::rip::StreamRun backup_no_loop = run({0, 1, 2}, {0, 1}, 0, 0, 68, twosf::testing::TestBackup());
+    const twosf::rip::StreamRun ends = run({0, 1, 2}, {0, 1}, std::nullopt);
+    const twosf::rip::StreamRun mixed = run({0, 1, 2}, {0, 1, 2}, 0, 0, 68, {}, 2000.0);
+    // Segments of 3 s at the ring's rate: the loop's place comes after 6 s.
+    constexpr uint32_t kLongSamples = 12000;
+    twosf::rip::StreamTarget long_target;
+    long_target.played_head = true;
+    long_target.channels = 1;
+    long_target.segments = {ChainSegment(0, kLongSamples), ChainSegment(1, kLongSamples)};
+    twosf::rip::SetChain(long_target, {0, 1}, 0);
+    const twosf::rip::StreamRun long_no_loop =
+        twosf::rip::RunStreamMini(RingImage(ChainRing({0, 1, 2}, 0, kLongSamples), kOpen), 68 * kRingSampleClocks,
+                                  long_target, 15.0, {}, NoReads);
+
+    Check(joined.error == kNoRefill, "a chain of two segments with its loop: " + joined.error.value_or(""));
+    Check(three.error == kNoRefill, "a chain of three with a loop to the second: " + three.error.value_or(""));
+    Check(twice.error == kNoRefill, "a segment that the order names twice: " + twice.error.value_or(""));
+    Check(not_twice.error ==
+              "the chain's entry 1 (segment 0) doesn't play within 50 ms of its place, 300 samples after the stream's "
+              "start",
+          "another segment where the order names one twice: " + not_twice.error.value_or(""));
+    Check(late.error == "the chain's entry 1 (segment 1) plays 32 samples after its place",
+          "a join 32 samples late: " + late.error.value_or(""));
+    Check(wrong.error ==
+              "the chain's entry 1 (segment 1) doesn't play within 50 ms of its place, 300 samples after the stream's "
+              "start",
+          "a wrong segment: " + wrong.error.value_or(""));
+    Check(no_loop.error ==
+              "the chain's entry 0 (segment 0) doesn't play within 50 ms of its place, 600 samples after the stream's "
+              "start",
+          "a missing loop: " + no_loop.error.value_or(""));
+    Check(backup_no_loop.error == kNoRefill,
+          "a run with a backup memory checks the start alone: " + backup_no_loop.error.value_or(""));
+    Check(ends.error == kNoRefill, "a chain without a loop: " + ends.error.value_or(""));
+    Check(mixed.error == "the chain's segments play at 2 rates: a chain at several rates isn't supported",
+          "a chain at two rates: " + mixed.error.value_or(""));
+    Check(
+        long_no_loop.error ==
+            "the chain's entry 0 (segment 0) doesn't play within 50 ms of its place, 24000 samples after the stream's "
+            "start",
+        "a missing loop after kMiniPlaySeconds: " + long_no_loop.error.value_or(""));
+}
+
 // A stream mini's runs pass with the same rate on every boot. A run with a backup memory fails when the channels play
 // at another rate than the first, even when it matches the run before it. A failed run keeps its error. Each check
 // keeps the run's sound.
@@ -913,11 +1607,21 @@ int main()
     TestReadCommandsAtRate();
     TestReadCommandsHeadsAfterStart();
     TestReadCommandsAfterStart();
+    TestReadCommandsAfterPlayedHead();
     TestStartListLevel();
+    TestPlayedHeads();
+    TestPlayedHeadsCloseAndHold();
+    TestSetHeadsFromSamples();
+    TestHeadChannelsAt();
+    TestStreamMayEnd();
     TestRunStreamMiniWithBackup();
     TestRunStreamMiniSounded();
     TestRunStreamMiniAfterStart();
     TestRunStreamMiniHeadsAfterStart();
+    TestRunStreamMiniPlayedHead();
+    TestChainTargets();
+    TestChainJoins();
+    TestRunStreamMiniChain();
     TestStreamChecks();
     TestStreamTiming();
     TestSetupLoop();

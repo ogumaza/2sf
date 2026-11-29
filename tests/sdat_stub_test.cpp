@@ -10,11 +10,13 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ntdlib/arm/cpu.h"
@@ -24,6 +26,7 @@
 #include "xsflib/bytes.h"
 #include "xsflib/testing/check.h"
 
+#include "rip/game_start_table.h"
 #include "rip/sdat_set.h"
 #include "sdat_test_code.h"
 #include "stub_memory.h"
@@ -414,6 +417,27 @@ void TestStreamStub()
     Check(threw, "no stream's stub without the start of a stream");
 }
 
+// Runs `memory` from `entry` in system mode, an instruction at a time, and returns the names that `name` gives the
+// addresses that the CPU reaches, up to `count` of them. `name` gives an empty name for an address that doesn't count.
+std::vector<std::string> RunOrder(Memory& memory, uint32_t entry, std::size_t count,
+                                  const std::function<std::string(const arm::Cpu&)>& name)
+{
+    arm::Cpu cpu(memory, arm::Architecture::kArmV5TE);
+    cpu.Jump(entry, arm::Mode::kSystem);
+    cpu.SetReg(13, kStack);
+    std::vector<std::string> order;
+    for (int step = 0; step < 4000 && order.size() < count; step++)
+    {
+        if (std::string reached = name(cpu); !reached.empty())
+        {
+            order.push_back(std::move(reached));
+        }
+        cpu.Run(1);
+    }
+
+    return order;
+}
+
 // A stub with a frame routine (BuildCallStub): the play routine once with the argument, then each frame the wait and
 // the game's frame routine, whose call of the update the hook brings back to the stub. The stub then runs the update
 // and returns to the frame routine. The test's frame routine pushes r4 and lr, calls the update and pops them.
@@ -434,47 +458,93 @@ void TestCallStubWithFrameRoutine()
     xsflib::StoreLe32(memory.At(kFrame + 4), 0xEB000000 | (((code.update - kFrame - 4 - 8) >> 2) & 0x00FFFFFF));
     xsflib::StoreLe32(memory.At(kAfterUpdate), kPop);
 
-    const twosf::rip::SdatStub stub = twosf::rip::BuildCallStub(code, kPlay, 496, kFrame);
+    const twosf::rip::SdatStub stub = twosf::rip::BuildCallStub(
+        code, twosf::rip::MakeCall(kPlay, {twosf::rip::Constant(496)}), twosf::rip::FrameRoutine{.routine = kFrame});
     Check(stub.bytes.size() <= code.stub_end - code.stub, "the stub with a frame routine fits");
     std::memcpy(memory.At(code.stub), stub.bytes.data(), stub.bytes.size());
 
     // The game enters the hook with a return address of its own, as a call of the update.
-    arm::Cpu cpu(memory, arm::Architecture::kArmV5TE);
-    cpu.Jump(code.update, arm::Mode::kSystem);
-    cpu.SetReg(13, kStack);
-    std::vector<std::string> order;
     std::vector<uint32_t> play_args;
-    for (int step = 0; step < 4000 && order.size() < 12; step++)
+    const auto name = [&](const arm::Cpu& cpu) -> std::string
     {
         const uint32_t pc = cpu.Pc();
         if (pc == kPlay)
         {
-            order.emplace_back("play");
             play_args.push_back(cpu.Reg(0));
+            return "play";
         }
-        else if (pc == code.wait)
+        if (pc == code.update + 4)
         {
-            order.emplace_back("wait");
+            return "update";
         }
-        else if (pc == kFrame)
-        {
-            order.emplace_back("frame");
-        }
-        else if (pc == code.update + 4)
-        {
-            order.emplace_back("update");
-        }
-        else if (pc == kAfterUpdate)
-        {
-            order.emplace_back("back");
-        }
-        cpu.Run(1);
-    }
+        return pc == code.wait ? "wait" : pc == kFrame ? "frame" : pc == kAfterUpdate ? "back" : "";
+    };
+    const std::vector<std::string> order = RunOrder(memory, code.update, 12, name);
 
     const std::vector<std::string> kExpected = {"play",  "wait",   "frame", "update", "back",  "wait",
                                                 "frame", "update", "back",  "wait",   "frame", "update"};
     Check(order == kExpected, "the play routine once, then the wait, the frame routine and the update each frame");
     Check(play_args == std::vector<uint32_t>{496}, "the play routine takes the argument");
+}
+
+// A stub with 4 arguments and a frame routine that doesn't call the update (n-Space's PlaySong and command runner): the
+// play routine once with the 4 arguments, then each frame the wait, the frame routine with its argument, and the
+// update. An argument may be a constant or a word of memory. A stub can't pass a sound.
+void TestCallStubWithRunner()
+{
+    using twosf::rip::Constant;
+    constexpr uint32_t kPlay = kBase + 0x200;
+    constexpr uint32_t kRunner = kBase + 0x210;
+    constexpr uint32_t kWord = kBase + 0x300;
+    constexpr uint32_t kFrameTime = 16715;
+    const SdatCode code = TestCode(true);
+    Memory memory;
+    PlaceRoutines(memory, code, std::vector<uint32_t>{kPlay, kRunner});
+    xsflib::StoreLe32(memory.At(kWord), 0xFFFFFFFF);
+
+    const std::array<uint32_t, 4> arguments = {0x7520122D, 500000, 0, 0xFFFFFFFF};
+    const twosf::rip::StubCall call = twosf::rip::MakeCall(
+        kPlay, {Constant(arguments[0]), Constant(arguments[1]), Constant(0), twosf::rip::WordOf(kWord)});
+    const twosf::rip::FrameRoutine runner{.routine = kRunner, .argument = kFrameTime, .calls_update = false};
+    const twosf::rip::SdatStub stub = twosf::rip::BuildCallStub(code, call, runner);
+    bool threw = false;
+    try
+    {
+        twosf::rip::BuildCallStub(code, twosf::rip::MakeCall(kPlay, {twosf::rip::Sound()}), runner);
+    }
+    catch (const std::logic_error&)
+    {
+        threw = true;
+    }
+    Check(stub.bytes.size() <= code.stub_end - code.stub, "the stub with the runner fits");
+    std::memcpy(memory.At(code.stub), stub.bytes.data(), stub.bytes.size());
+
+    std::vector<uint32_t> play_args;
+    std::vector<uint32_t> runner_args;
+    const auto name = [&](const arm::Cpu& cpu) -> std::string
+    {
+        const uint32_t pc = cpu.Pc();
+        if (pc == kPlay)
+        {
+            play_args = {cpu.Reg(0), cpu.Reg(1), cpu.Reg(2), cpu.Reg(3)};
+            return "play";
+        }
+        if (pc == kRunner)
+        {
+            runner_args.push_back(cpu.Reg(0));
+            return "runner";
+        }
+        // The update's first instruction runs in the stub (EmitUpdate), and the update goes on from its second.
+        return pc == code.wait ? "wait" : pc == code.update + 4 ? "update" : "";
+    };
+    const std::vector<std::string> order = RunOrder(memory, code.stub, 10, name);
+
+    const std::vector<std::string> kExpected = {"play",   "wait",   "runner", "update", "wait",
+                                                "runner", "update", "wait",   "runner", "update"};
+    Check(order == kExpected, "the play routine once, then the wait, the runner and the update each frame");
+    Check(std::ranges::equal(play_args, arguments), "the play routine takes the 4 arguments");
+    Check(runner_args == std::vector<uint32_t>(3, kFrameTime), "the runner takes the frame's time");
+    Check(threw, "no call stub with a sound");
 }
 
 // Runs the stream's stub of `code`, a game whose stream manager starts its streams, for `stream`, up to its second
@@ -881,6 +951,7 @@ int main()
     TestGameStub();
     TestStreamStub();
     TestCallStubWithFrameRoutine();
+    TestCallStubWithRunner();
     TestManagerStreamStub();
     TestResultArgument();
     TestRelocatable();

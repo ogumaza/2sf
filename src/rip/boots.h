@@ -12,6 +12,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -36,9 +37,22 @@
 namespace twosf::rip
 {
 
+// The milliseconds of `clock` cycles of the DS's system clock.
+inline double ClockMs(uint64_t clock)
+{
+    return static_cast<double>(clock) * 1000.0 / ntdlib::ntr::kSystemClockHz;
+}
+
 // The backup memories of the boots for the game with `game_code`: none first, then a blank one with 1, 2 and 3 address
 // bytes (512 bytes, 64 KiB and 512 KiB). For a game code that starts with I, each has the infrared chip in front of it.
 std::vector<ntdlib::ntr::BackupMemory> BootBackups(std::string_view game_code);
+
+// Whether `backup` is the boot with no backup memory: with 0 address bytes, the memory reads as blank
+// (ntdlib::ntr::BackupMemory).
+inline bool NoBackupMemory(const ntdlib::ntr::BackupMemory& backup)
+{
+    return backup.address_bytes == 0;
+}
 
 // How a message names the boot with `backup`, such as "with no backup memory" or "with a blank backup memory of 512
 // bytes".
@@ -169,9 +183,13 @@ std::set<uint32_t> LibraryFiles(const HookBoot& game, const HookBoot& full, cons
 // CPSR's I bit clear.
 bool LetsStubRun(const HookBoot& boot);
 
-// The ranges of the card that a set's image keeps: the file system's tables and each file with bytes, or, for a file of
-// `partial`, the ranges of it that `partial` gives. A mini's run fails when the game reads anything else after the
-// hook.
+// The ranges of the card that contain the file system's tables: the file name table, then the FAT. The SDK's file
+// system reads both from the card when a game opens a file without a copy of them in memory.
+std::array<std::pair<uint32_t, uint32_t>, 2> FileTableRanges(const ntdlib::ntr::RomHeader& header);
+
+// The ranges of the card that a set's image keeps: the file system's tables (FileTableRanges) and each file with bytes,
+// or, for a file of `partial`, the ranges of it that `partial` gives. A mini's run fails when the game reads anything
+// else after the hook.
 std::vector<std::pair<uint32_t, uint32_t>> KeptRanges(const ntdlib::ntr::Rom& rom,
                                                       const std::map<uint32_t, FileRanges>& partial = {});
 

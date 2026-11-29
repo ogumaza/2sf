@@ -3,7 +3,8 @@
 // Tests the stubs of a set for a game on DSE (rip/dse_set.h) on ntdlib's ARM interpreter: the start of music or of a
 // short piece by number, music at a level, then the sleeps; the start by name, then the frames; the start by the game's
 // calls, then the frames or the sleeps, with the level of the song's state, and in Thumb code with the stub at the hook
-// or away from it; and the stub in an overlay or away from a hook in ARM code.
+// or away from it; the stub in an overlay or away from a hook in ARM code; and the stub of a game that loads a song
+// with a song loader.
 
 #include <array>
 #include <cstddef>
@@ -37,13 +38,11 @@ using twosf::rip::DseCode;
 using twosf::rip::DseStart;
 using twosf::testing::CallsTestCode;
 using twosf::testing::kBase;
+using twosf::testing::kReturn;
 using twosf::testing::kStack;
 using twosf::testing::Memory;
 using twosf::testing::TestCode;
 using xsflib::testing::Check;
-
-// bx lr.
-constexpr uint32_t kReturn = 0xE12FFF1E;
 
 // Routines in the test's memory for a game that starts a song by name and runs the frames.
 DseCode NamedTestCode()
@@ -262,6 +261,7 @@ DseCode ThumbTestCode(bool away)
 // The routines that a set of ThumbTestCode calls in their order, from the hook in Thumb state: the start with its four
 // arguments, and for a short piece or a stream (`stream`, with BuildDseStreamStub) the two words on the stack, then for
 // music with a change the change with r0 to r3, then the wait for a frame, the work with r0 to r3 and the wait again.
+// For a stream with a name, r1 shows as the text that it points to.
 // The set is MakeDseSet's, with an ARM9 binary of 4 KiB at kBase. Each routine is Thumb's bx lr. A wait shows the stack
 // pointer's change since the hook. The stack starts with words of all ones: a word of 0 is the stub's.
 std::string RunThumbStub(const DseStart& start, const DseCode& code, const twosf::rip::DseStream* stream = nullptr)
@@ -322,6 +322,12 @@ std::string RunThumbStub(const DseStart& start, const DseCode& code, const twosf
         if (routine == "wait")
         {
             values = std::to_string(static_cast<int>(cpu.Reg(13) - kStack));
+        }
+        else if (routine == "stream" && !stream->name.empty())
+        {
+            const auto* text = reinterpret_cast<const char*>(memory.At(cpu.Reg(1)));
+            values = xsflib::Hex(cpu.Reg(0)) + ", \"" + std::string(text, strnlen(text, 64)) + "\", " +
+                     xsflib::Hex(cpu.Reg(2)) + ", " + xsflib::Hex(cpu.Reg(3));
         }
         else
         {
@@ -444,6 +450,31 @@ void TestStreamStub()
                   "work(0x2abcde0, 0x1, 0x7, 0xffffffff) wait(0)",
               "a stream starts with its kind's calls, its number and the words on the stack" + where + ": " +
                   RunThumbStub({.number = 7}, code, &stream));
+    }
+}
+
+// A stream of a kind by name: the stub passes the address of the stream's name, which its data contains, with the
+// argument kDseStreamName.
+void TestStreamStubByName()
+{
+    for (const bool away : {false, true})
+    {
+        DseCode code = ThumbTestCode(away);
+        const twosf::rip::DseStreamKind kinds[] = {
+            {.format = "str/jingle/",
+             .calls = {{{.routine = kBase + 0x191,
+                         .arguments = {kObjectPointer, twosf::rip::kDseStreamName, 127, 0},
+                         .loads = 1,
+                         .stack_zeros = 2}}},
+             .name_prefix = "jingle/"}};
+        code.streams = kinds;
+        const twosf::rip::DseStream stream = {.path = "str/jingle/SJ01.SAD", .name = "jingle/SJ01", .label = "SJ01"};
+        const std::string where = away ? " (the stub away from the hook)" : " (the stub at the hook)";
+        const std::string calls = RunThumbStub({}, code, &stream);
+        // The work's call sets only r0. The other registers keep what the start left.
+        Check(calls.starts_with("stream(0x2abcde0, \"jingle/SJ01\", 0x7f, 0x0; 0x0, 0x0) wait(0) work(0x2abcde0, ") &&
+                  calls.ends_with(") wait(0)"),
+              "a stream starts by its name" + where + ": " + calls);
     }
 }
 
@@ -590,14 +621,161 @@ void TestOverlayHook()
           "a stub in the ARM9 binary for a hook in an overlay");
 }
 
+// A game that loads a song with a DseSongLoader, as Ni no Kuni does, with its hook in Thumb code. The game's routines
+// and the loader's place are ARM code in the test's memory.
+DseCode LoaderTestCode(bool song_before_bank)
+{
+    DseCode code = TestCode();
+    code.hook = kBase + 0x401;
+    code.load_bank = kBase + 0x1A0;
+    code.start_song = kBase + 0x1B0;
+    code.frame_wait = kBase + 0x140;
+    code.song_before_bank = song_before_bank;
+    code.song_loader = {.check_header = kBase + 0x200,
+                        .find_song = kBase + 0x210,
+                        .error = kBase + 0x220,
+                        .swap_bytes = kBase + 0x230,
+                        .allocate = kBase + 0x240,
+                        .initialise = kBase + 0x250,
+                        .songs = kBase + 0x9000,
+                        .read_file = kBase + 0x1C0,
+                        .place = kBase + 0x1000,
+                        .place_end = kBase + 0x1200,
+                        .search = kBase + 0x1400,
+                        .search_end = kBase + 0x1600};
+
+    return code;
+}
+
+// The routines that the stub of LoaderTestCode calls in their order, from the hook in Thumb state: each read with the
+// path at r2, r3 and the word on the stack, the load of the song with r0, the load of the bank with r0 to r2, the
+// start with the song's id, the parameters' five words and r2, then two waits for a frame. Each routine returns at
+// once. Each read stores 0x02100000 or 0x02200000 in the word at r1, as the game's read stores the address of the
+// file's buffer there, and the load of the song returns the id 9.
+std::string RunLoaderStub(const DseStart& start, const DseCode& code)
+{
+    constexpr uint32_t kSongBuffer = 0x02100000;
+    constexpr uint32_t kBankBuffer = 0x02200000;
+    constexpr uint32_t kSongId = 9;
+    constexpr int kParameterWords = 5;
+    const uint32_t load_song = twosf::rip::LoadSongRoutine(code);
+
+    Memory memory;
+    for (const uint32_t routine :
+         {code.song_loader.read_file, load_song, code.load_bank, code.start_song, code.frame_wait})
+    {
+        xsflib::StoreLe32(memory.At(routine), kReturn);
+    }
+    std::memset(memory.At(kStack - 0x100), 0xFF, 0x100);
+    const twosf::rip::DseStub stub = twosf::rip::BuildDseStub(code, start);
+    Check(stub.bytes.size() <= code.hook_end - code.hook, "the stub of a song loader fits after the hook");
+    std::memcpy(memory.At(code.hook & ~1U), stub.bytes.data(), stub.bytes.size());
+
+    arm::Cpu cpu(memory, arm::Architecture::kArmV5TE);
+    cpu.Jump(code.hook, arm::Mode::kSystem);
+    cpu.SetReg(13, kStack);
+    std::string calls;
+    int reads = 0;
+    const auto run_to = [&](uint32_t address, const char* name)
+    {
+        cpu.SetStopAddress(address);
+        const bool reached = cpu.Run(100000) == arm::StopReason::kStopAddress;
+        std::string values;
+        if (address == code.song_loader.read_file)
+        {
+            const auto* path = reinterpret_cast<const char*>(memory.At(cpu.Reg(2)));
+            values = '"' + std::string(path, strnlen(path, twosf::rip::kDsePathBytes)) + "\", " +
+                     xsflib::Hex(cpu.Reg(3)) + "; " + xsflib::Hex(xsflib::LoadLe32(memory.At(cpu.Reg(13))));
+            xsflib::StoreLe32(memory.At(cpu.Reg(1)), reads++ == 0 ? kSongBuffer : kBankBuffer);
+        }
+        else if (address == load_song)
+        {
+            values = xsflib::Hex(cpu.Reg(0));
+            cpu.SetReg(0, kSongId);
+        }
+        else if (address == code.load_bank)
+        {
+            values = xsflib::Hex(cpu.Reg(0)) + ", " + xsflib::Hex(cpu.Reg(1)) + ", " + xsflib::Hex(cpu.Reg(2));
+        }
+        else if (address == code.start_song)
+        {
+            values = xsflib::Hex(cpu.Reg(0)) + ",";
+            for (int word = 0; word < kParameterWords; word++)
+            {
+                values += " " + xsflib::Hex(xsflib::LoadLe32(memory.At(cpu.Reg(1) + 4 * word)));
+            }
+            values += ", " + xsflib::Hex(cpu.Reg(2));
+        }
+        calls += std::string(calls.empty() ? "" : " ") + (reached ? name : "?") + "(" + values + ")";
+        cpu.SetStopAddress(0xFFFFFFFF);
+        cpu.Run(1);
+    };
+
+    run_to(code.song_loader.read_file, "read");
+    run_to(code.song_loader.read_file, "read");
+    if (code.song_before_bank)
+    {
+        run_to(load_song, "song");
+        run_to(code.load_bank, "bank");
+    }
+    else
+    {
+        run_to(code.load_bank, "bank");
+        run_to(load_song, "song");
+    }
+    run_to(code.start_song, "start");
+    run_to(code.frame_wait, "wait");
+    run_to(code.frame_wait, "wait");
+
+    return calls;
+}
+
+// The stub of a game with a song loader reads the song's file and its bank's by their paths, loads the song with the
+// loader and the bank with DSE in the game's order, starts the song by its id with flags 4 and the volume of the
+// level, then runs the frames. A start without a bank takes the stub of a game without a loader. A loader that doesn't
+// fit its place can't be built.
+void TestLoaderStub()
+{
+    const DseStart start = {.name = "data/sound/bgm/ME01.SMD", .bank = "data/sound/bgm/ME01.SWD"};
+    const std::string reads =
+        "read(\"/data/sound/bgm/ME01.SMD\", 0x0; 0x0) read(\"/data/sound/bgm/ME01.SWD\", 0x0; 0x0) ";
+    const std::string run = RunLoaderStub(start, LoaderTestCode(true));
+    Check(
+        run == reads + "song(0x2100000) bank(0x2200000, 0x0, 0x0) start(0x9, 0x4 0x0 0x0 0x7f 0x0, 0x1) wait() wait()",
+        "the loader's stub loads the song, then the bank: " + run);
+    const std::string bank_first = RunLoaderStub(start, LoaderTestCode(false));
+    Check(bank_first ==
+              reads + "bank(0x2200000, 0x0, 0x0) song(0x2100000) start(0x9, 0x4 0x0 0x0 0x7f 0x0, 0x1) wait() wait()",
+          "the loader's stub loads the bank, then the song: " + bank_first);
+
+    DseCode code = LoaderTestCode(true);
+    code.hook = kBase + 0x400;
+    DseCode without_loader = code;
+    without_loader.song_loader = {};
+    Check(twosf::rip::BuildDseStub(code, {.number = 3}).bytes ==
+              twosf::rip::BuildDseStub(without_loader, {.number = 3}).bytes,
+          "a start without a bank takes the stub of a game without a loader");
+
+    DseCode small = LoaderTestCode(true);
+    small.song_loader.place_end = small.song_loader.place + 0x40;
+    const auto build = [&]
+    {
+        twosf::rip::BuildDseSongLoader(small);
+    };
+    Check(xsflib::testing::ErrorOf<std::runtime_error>(build).starts_with("the song loader takes "),
+          "a loader that doesn't fit its place");
+}
+
 } // namespace
 
 int main()
 {
     TestStub();
     TestStreamStub();
+    TestStreamStubByName();
     TestArmStubAway();
     TestOverlayHook();
+    TestLoaderStub();
 
     return xsflib::testing::Summary("dse_stub");
 }

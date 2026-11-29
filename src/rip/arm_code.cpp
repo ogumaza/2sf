@@ -3,6 +3,14 @@
 #include "rip/arm_code.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
 
 #include "xsflib/bytes.h"
 
@@ -17,31 +25,9 @@ constexpr int kScratch = 12;
 
 } // namespace
 
-std::optional<uint32_t> WordAt(const ntdlib::ntr::LoadedCode& arm9, uint32_t address)
-{
-    if (address < arm9.address || address - arm9.address + 4 > arm9.bytes.size())
-    {
-        return std::nullopt;
-    }
-
-    return xsflib::LoadLe32(&arm9.bytes[address - arm9.address]);
-}
-
-std::optional<GameWord> MissingWord(const ntdlib::ntr::LoadedCode& arm9, std::span<const GameWord> words)
-{
-    const auto missing =
-        std::ranges::find_if(words, [&arm9](const GameWord& word) { return WordAt(arm9, word.address) != word.value; });
-    if (missing == words.end())
-    {
-        return std::nullopt;
-    }
-
-    return *missing;
-}
-
 bool PatchMatches(const ntdlib::ntr::LoadedCode& arm9, const GamePatch& patch)
 {
-    const std::optional<uint32_t> word = WordAt(arm9, patch.address & ~3u);
+    const std::optional<uint32_t> word = ntdlib::ntr::WordAt(arm9, patch.address & ~3u);
     const uint32_t shift = 8 * (patch.address & 3);
     const uint32_t mask = patch.bytes == 4 ? 0xFFFFFFFF : 0xFFFFu;
 
@@ -85,6 +71,27 @@ void Call(ntdlib::arm::ArmAssembler& a, uint32_t address)
     else
     {
         a.CallRegister(kScratch);
+    }
+}
+
+std::vector<uint8_t> TextField(std::string_view text, std::size_t size)
+{
+    std::vector<uint8_t> bytes(size, 0);
+    std::ranges::copy(text.substr(0, size == 0 ? 0 : size - 1), bytes.begin());
+
+    return bytes;
+}
+
+void EmitWords(ntdlib::arm::ArmAssembler& a, std::span<const uint8_t> bytes)
+{
+    if (bytes.size() % 4 != 0)
+    {
+        throw std::logic_error("the stub's data have " + std::to_string(bytes.size()) + " bytes, not whole words");
+    }
+
+    for (std::size_t i = 0; i + 4 <= bytes.size(); i += 4)
+    {
+        a.Word(xsflib::LoadLe32(&bytes[i]));
     }
 }
 

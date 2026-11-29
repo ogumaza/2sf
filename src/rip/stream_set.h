@@ -21,6 +21,7 @@
 #include <span>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "ntdlib/ntr/code.h"
@@ -94,7 +95,10 @@ struct ChannelLevel
 // The start of a stream's channels, from the lists of the driver's commands up to it. `setups` gives each hardware
 // channel's setup, as the last list that set it up gave it. `hardware` gives the channels that play the stream once
 // `started`, and `timer` the ticks of their timer a sample. `level` is the first level that a command after the start
-// gives one of them, in the start list or a later one.
+// gives one of them, in the start list or a later one. Where the run finds the start by the heads that the channels
+// play (StreamTarget::played_head), `level` is the channels' level at the start and `others` gives the other open
+// channels. For a stream player that keeps its channels open (StreamTarget::channels_open), `silence_ends` is set, and
+// `ended` says whether a level of 0 or a stop has ended the stream.
 struct ChannelStart
 {
     std::map<uint32_t, ChannelSetup> setups;
@@ -103,6 +107,9 @@ struct ChannelStart
     uint32_t timer = 0;
     double rate = 0;
     std::optional<ChannelLevel> level;
+    std::set<uint32_t> others;
+    bool silence_ends = false;
+    bool ended = false;
 };
 
 // Reads `list`, a list of the driver's commands, into `start`, up to the command that starts the timers of a hardware
@@ -128,13 +135,15 @@ std::size_t ReadCommands(const ntdlib::ntr::snd::CommandList& list, std::span<co
 //    takes the channel, or the stream restarts;
 // 2. a command that stops the timer of one of them, unless `ends_in_run`: the stream has no loop and its samples end
 //    within the run, where the stream player stops its channels;
-// 3. a command that sets another timer for one of them than the start's: the length tag uses the start's rate; 4. a
-// command that sets the volume of one of them to 0, or sets a level that differs from the first level after the
+// 3. a command that sets another timer for one of them than the start's: the length tag uses the start's rate;
+// 4. a command that sets the volume of one of them to 0, or sets a level that differs from the first level after the
 //    start command: a fade sends several levels. The stream player sends the first level in the start list, after
 //    the start command, or sends none;
 // 5. a command of Interference (rip/sdat_set.h) other than a channel's volume. The stream player sends none of them.
-// Every other command passes: the pans, the alarms and the timers of other channels, and every command for other
-// channels. The alarms refill the buffers. Records the first level after the start command in `start`.
+// Where `start` sets `silence_ends`, a volume of 0 passes like a stop under `ends_in_run`, and either ends the stream.
+// A level above 0 for one of the stream's channels after that end fails, and so does a level above 0 for one of the
+// `others`. Every other command passes: the pans, the alarms and the timers of other channels, and every command for
+// other channels. The alarms refill the buffers. Records the first level after the start command in `start`.
 void ReadCommandsAfterStart(std::span<const ntdlib::ntr::snd::Command> list, ChannelStart& start, bool ends_in_run,
                             const std::function<void(std::string)>& fail);
 
@@ -166,27 +175,224 @@ private:
     bool refilled_ = false;
 };
 
-// The stream that a mini's run waits for, and what its run checks (RunStreamMini).
+// A stream file that a stream mini plays: the file of a stream, or a segment of a chain.
+struct StreamSegment
+{
+    uint32_t file_start = 0; // the file's bytes in the image: from file_start up to file_end
+    uint32_t file_end = 0;
+    std::vector<std::vector<uint8_t>> heads; // the heads of the file's channels (ReadCommands)
+    std::vector<uint32_t> head_offsets;      // the samples before each head of `heads`, from the file's start; empty: 0
+    uint32_t samples = 0;
+    std::optional<double> rate; // the rate that a record of the game gives the file (ReadCommands)
+};
+
+// The offset of head `head` in `offsets`, as in StreamSegment::head_offsets: 0 for a head with no offset.
+inline uint32_t HeadOffset(std::span<const uint32_t> offsets, std::size_t head)
+{
+    return head < offsets.size() ? offsets[head] : 0;
+}
+
+// The samples of a chain's order: the samples of the entries before each entry, and of the whole order.
+struct OrderSamples
+{
+    std::vector<uint64_t> before;
+    uint64_t total = 0;
+};
+
+// The samples of `order`, indices of `segments`, from each segment's samples.
+OrderSamples SamplesOf(std::span<const StreamSegment> segments, std::span<const uint32_t> order);
+
+// The stream that a mini's run waits for, and what its run checks (RunStreamMini). A stream of one file has one segment
+// and no order. A chain plays its segments in `order`, where a segment may come more than once, and goes back to the
+// entry `loop_entry` of the order after the last entry. `samples`, `loop_start` and `loop` give the stream as it plays:
+// a chain's come from its order (SetChain).
 struct StreamTarget
 {
     std::set<uint32_t> left_out; // the archive's files that a card read after the hook must not reach
-    uint32_t file_start = 0;     // the stream file's bytes in the image: from file_start up to file_end
-    uint32_t file_end = 0;
-    std::vector<std::vector<uint8_t>> heads; // the heads of the stream's channels (ReadCommands)
+    std::vector<StreamSegment> segments;
+    std::vector<uint32_t> order; // the indices of `segments` in the order of play; empty for a stream of one file
+    std::optional<std::size_t> loop_entry;
     uint32_t channels = 0;
-    std::optional<double> rate; // the rate that a record of the game gives the stream (ReadCommands)
     uint32_t samples = 0;
     uint32_t loop_start = 0;
     bool loop = false;
     bool commands_after_hook = false; // whether the lists of the driver's commands count only after the hook
     bool loop_in_setup = false;       // whether the channel's setup must give the samples and the loop (SetupLoopError)
     bool heads_after_start = false;   // whether the stream player fills the channels' buffers after their start
+    bool played_head = false;         // whether the run finds the start and a chain's joins by the heads (PlayedHeads)
+    bool channels_open = false;       // whether the stream player keeps its channels open from the hook on
 };
 
+// The segment that `target` plays first: the first of its order, or its only segment. `target` has a segment.
+const StreamSegment& FirstSegment(const StreamTarget& target);
+
+// Makes `target` a chain of its segments: `order` gives them in the order of play, and play goes back to the entry
+// `loop_entry` of `order` after the last. Sets the stream's samples, loop start and loop from the segments' samples.
+void SetChain(StreamTarget& target, std::vector<uint32_t> order, std::optional<std::size_t> loop_entry);
+
+// Why a run can't check `target`, or nothing. A target has at least one segment, and a target of several segments has
+// an order. The order and its loop name existing entries, and the target's samples, loop start and loop are those that
+// SetChain sets. A chain requires the played head. Each segment of a chain has
+// the heads of the stream's channels, and every segment that gives a rate gives the same rate: no game is known to
+// chain streams at several rates, and the stream player keeps the first stream's timer across a join.
+std::optional<std::string> TargetError(const StreamTarget& target);
+
+// The samples of a head (SetHeadsFromSamples).
+constexpr std::size_t kStreamHeadSamples = 256;
+
+// The heads of a stream file's channels for StreamSegment, from `channels`, the samples of each channel as the stream
+// player writes them to its buffer, in 16-bit PCM. A head is the kStreamHeadSamples samples from the channel's first
+// sample that isn't `silence`, the sample that the player writes for silence. It goes in `segment.heads` twice, as the
+// file stores it and decoded (the same for a player that writes PCM16), with the samples before it in
+// `segment.head_offsets`. A head of the stream's first samples would match the empty buffers that some players start
+// with, and a head of silence would match anywhere in a stretch of it. A channel that is silence throughout keeps the
+// head of its first samples at offset 0.
+void SetHeadsFromSamples(StreamSegment& segment, std::span<const std::vector<int16_t>> channels, int16_t silence);
+
+// The stream's channels whose heads `setup`'s data contains in `memory`, the DS's main memory: the channel of each
+// head of `heads`, two for each channel, as in StreamSegment. A head with an offset in `offsets`, of 16-bit samples
+// (StreamSegment::head_offsets), must be at that place in the data's loop, which wraps around to the data's start;
+// without one, at the data's start. Where a head is longer than the data, the data must equal the head's start. A
+// silent start matches several channels.
+std::set<uint32_t> HeadChannelsAt(std::span<const uint8_t> memory, const ChannelSetup& setup,
+                                  const std::vector<std::vector<uint8_t>>& heads,
+                                  std::span<const uint32_t> offsets = {});
+
+// Whether a stream of `target` that started at `start_clock`, in the system's clock, on channels with a timer of
+// `timer` ticks a sample, may have ended by `clock`: it has no loop, and its samples have played.
+bool StreamMayEnd(const StreamTarget& target, uint64_t start_clock, uint32_t timer, uint64_t clock);
+
+// The heads of a stream that the channels play (StreamTarget::played_head): a player that keeps its channels open
+// between streams, such as a player that starts its channels at the boot and raises their level to play a stream, or a
+// player whose start command opens them. The stream starts at the first output sample in which a channel plays the
+// first sample of a head at a level above 0. No driver command is the start. `heads` and `offsets` are as
+// SetHeadsFromSamples gives them. Every channel of the stream must have its head played, and every open channel at a
+// level above 0 must play one. The mode doesn't support a stream with a channel that is silence throughout: that
+// channel's head of silence can match at any stretch of silence, and the start then fails unless the match falls at the
+// stream's start. No stream of Ni no Kuni has such a channel. A channel with no samples has an empty head, which needs
+// no play.
+class PlayedHeads
+{
+public:
+    // An open hardware channel, as the sound unit plays it in one output sample: its setup, the sample that it plays,
+    // and its level in SOUNDxCNT. A candidate is a channel that loops PCM16 from the start of its data at the stream's
+    // rate, with its timer running. A channel that waits for its first sample after its start isn't `started`, and its
+    // position is 0 meanwhile (ntdlib::ntr::SoundUnit::ChannelPlace).
+    struct Open
+    {
+        uint32_t channel = 0;
+        ChannelSetup setup;
+        uint32_t position = 0;
+        bool started = true;
+        ChannelLevel level;
+    };
+
+    PlayedHeads(std::vector<std::vector<uint8_t>> heads, std::vector<uint32_t> offsets);
+
+    // Reads the open channels of one output sample, `open`, at `clock` in the system's clock, with `memory`, the DS's
+    // main memory. A channel plays a head when it has started, its level is above 0, its data contains the head (the
+    // search wraps around the loop), and it plays the head's first sample: the sample at its position, or one that it
+    // passed since the last call. A channel that waits for its first sample counts from the call after the wait: a head
+    // found at its position 0 during the wait would place the stream's start up to 3 samples early. Returns whether
+    // every channel of the stream with a head has been played.
+    bool Add(std::span<const uint8_t> memory, std::span<const Open> open, uint64_t clock);
+
+    // Whether any head has been played.
+    bool Any() const;
+
+    // Keeps `commands`, the driver's commands of a list, once a head has been played: they count after the start
+    // (ReadCommandsAfterStart). Before that, it ignores them.
+    void Hold(std::span<const ntdlib::ntr::snd::Command> commands);
+
+    // The commands that Hold has kept.
+    std::span<const ntdlib::ntr::snd::Command> Held() const;
+
+    // The start, once Add has returned true, with `open` the channels of that output sample. The stream's channels are
+    // the open channels that have played a head. They must still be open, play as many buffers as the stream has
+    // channels with heads, at one timer and one level, and every head must give the same start, within one sample,
+    // after its offset. Every other open channel must be at volume 0. Fills `start` (started, hardware, the timer, the
+    // rate, the level and the others) and returns the start's clock, or the reason that the start fails.
+    std::variant<uint64_t, std::string> Start(std::span<const Open> open, ChannelStart& start) const;
+
+private:
+    // A head that a channel has played: the stream's channel of the head, and the stream's start that it gives.
+    struct Play
+    {
+        uint32_t stream_channel = 0;
+        uint64_t start_clock = 0;
+    };
+
+    std::vector<std::vector<uint8_t>> heads_;
+    std::vector<uint32_t> offsets_;
+    std::map<uint32_t, uint32_t> positions_;                 // each open channel's position at the last call
+    std::map<std::pair<uint32_t, std::size_t>, Play> plays_; // by hardware channel and head
+    std::vector<ntdlib::ntr::snd::Command> held_;
+};
+
+// The system clocks of an output sample of the sound unit (ntdlib/ntr/sound.h): the step of a run from the hook until
+// the stream's channels sound, and in the window around a join, and the tolerance of a join's place (ChainJoins).
+constexpr uint64_t kSampleStep = 1024;
+
+// The window around a join of a chain in which a run steps by output sample: from this long before the join's place to
+// this long after it. A run of a whole chain then steps by output sample only near its joins.
+constexpr double kJoinWindowMs = 50.0;
+
+// The joins of a chain (StreamTarget::order) after the stream's start. Each entry of the order after the first, and the
+// loop's entry after the last, must play its segment's heads on the stream's channels where the samples of the entries
+// before it place them, within one output sample of the sound unit. A join is looked for only from kJoinWindowMs before
+// its place to kJoinWindowMs after it: a join outside the window fails as not played, with no measured offset. A step
+// of the run (kRunStep) that goes past a window's start still lands well before the place: the window is longer.
+class ChainJoins
+{
+public:
+    // The joins of `target`, a chain, for a stream that `start` started at `start_clock` in the system's clock.
+    ChainJoins(const StreamTarget& target, const ChannelStart& start, uint64_t start_clock);
+
+    // The clock up to which a run must go to see every join: past the window of the last.
+    uint64_t End() const;
+
+    // The clock at which the window of the next join opens, or nothing once every join has played.
+    std::optional<uint64_t> WindowStart() const;
+
+    // Reads the open channels of one output sample, `open`, at `clock`, with `memory`, the DS's main memory, for the
+    // next join (PlayedHeads). Returns why the join fails: its heads play elsewhere or on other channels, its start
+    // fails (PlayedHeads::Start), or its window closes before every head has played.
+    std::optional<std::string> Add(std::span<const uint8_t> memory, std::span<const PlayedHeads::Open> open,
+                                   uint64_t clock);
+
+private:
+    // A join: the entry of the order, its segment, the samples of the stream before it, and its window.
+    struct Join
+    {
+        std::size_t entry = 0;
+        uint32_t segment = 0;
+        uint64_t before = 0;
+        uint64_t window_start = 0;
+        uint64_t window_end = 0;
+    };
+
+    std::vector<StreamSegment> segments_;
+    std::set<uint32_t> hardware_;
+    uint64_t sample_clocks_ = 0;
+    uint64_t start_clock_ = 0;
+    std::vector<Join> joins_;
+    std::size_t next_ = 0;
+    std::optional<PlayedHeads> played_;
+};
+
+// The segment of the stream file `file` of `archive`, the sound archive of `rom` in its file `archive_file`, parsed as
+// `stream`: the file's bytes in the image, the stream's samples and the heads of its channels. The heads come from the
+// channels as the SDK's stream player writes them to its buffer, in 16-bit PCM. With `played_head`
+// (StreamTarget::played_head), they are those of SetHeadsFromSamples, and the segment gives the stream's rate.
+// Otherwise they are each channel's first block, as the file stores it and decoded, and the segment gives no rate.
+StreamSegment ArchiveStreamSegment(const ntdlib::ntr::Rom& rom, uint32_t archive_file,
+                                   const ntdlib::sdat::Archive& archive, uint32_t file,
+                                   const ntdlib::sdat::Stream& stream, bool played_head);
+
 // The target of `stream` of the sound archive in `rom`, the image's file `archive_file`: the heads of the stream's
-// first blocks, as the file stores them and decoded to 16-bit PCM, the stream file's bytes in the image, and the
-// stream's samples and loop. The files of `reserved` (CutArchive) other than the stream's are left out: the files of
-// the set's other streams contain zeros in the image.
+// first blocks (ArchiveStreamSegment), the stream file's bytes in the image, and the stream's samples and loop. The
+// files of `reserved` (CutArchive) other than the stream's are left out: the files of the set's other streams contain
+// zeros in the image.
 StreamTarget ArchiveStreamTarget(const ntdlib::ntr::Rom& rom, uint32_t archive_file, uint32_t stream,
                                  const std::set<uint32_t>& reserved);
 
@@ -196,14 +402,24 @@ StreamTarget ArchiveStreamTarget(const ntdlib::ntr::Rom& rom, uint32_t archive_f
 //   the sound unit doesn't play them in time (ReadCommands);
 // - when a channel that the list sets up doesn't play the stream: its data in main memory must start with a head of
 //   its channel. Where the head is longer than the data that the channel plays, the data must equal the head's start.
-//   Where the target sets `heads_after_start`, the data must start with a head at some step of the run after the
-//   start, and the heads of every one of the stream's channels must appear;
+//   Where the target sets `heads_after_start`, the data must contain a head at some step of the run after the
+//   start, at the place of the head's offset in the loop (the stream's first sample at the data's start), and the
+//   heads of every one of the stream's channels must appear;
 // - when the target gives a rate, and the channel's timer gives another (ReadCommands);
 // - when the channels' timers differ;
 // - when the target sets `loop_in_setup`, and the setup of a channel gives other samples or another loop than the
 //   target's (SetupLoopError);
+// - when the target can't be checked (TargetError);
+// - where the target sets `played_head`: when no open channel plays a head, or when the start fails (PlayedHeads). The
+//   lists of the driver's commands from the boot give the setups, and those from the first played head on count after
+//   the start. Where the target also sets `channels_open`, the run fails when fewer channels are open at the hook than
+//   the stream has, and a volume of 0 or a stop of a stream without a loop passes from the end of its samples on;
+// - for a chain, on the boot with no backup memory: when a join fails (ChainJoins). The run then goes on past the
+//   last join. The boots with a backup memory check the start alone: they exist to catch a
+//   start that depends on the save, and no known game's chain depends on it after the start;
 // - when a command after the start changes what the stream plays (ReadCommandsAfterStart);
-// - when nothing refills the buffers from the stream's file by the run's end (StreamFileReads);
+// - when nothing refills the buffers from the stream's file by the run's end (StreamFileReads). For a chain, that is the
+//   first segment's file. On the boot with no backup memory, each join shows that the later segments play;
 // - when a card read after `hook_clock`, the clock of the hook (HookState) on the boot with `backup`, reaches none of
 //   the image's files and none of the archive's, or a file of the target's `left_out`. The sound archive is the
 //   image's file `archive_file`.

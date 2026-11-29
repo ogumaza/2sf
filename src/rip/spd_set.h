@@ -25,6 +25,7 @@
 #include <string_view>
 #include <vector>
 
+#include "ntdlib/ntr/code.h"
 #include "ntdlib/ntr/machine.h"
 #include "ntdlib/ntr/rom.h"
 
@@ -52,7 +53,7 @@ struct SpdCode
 
     // The instruction words that FindSpdCode checks: the call before the hook, the branch before the literal pool, and
     // the first word of each routine.
-    std::span<const GameWord> words;
+    std::span<const ntdlib::ntr::GameWord> words;
 };
 
 // Whether FindSpdCode's table lists the game whose header gives `game_code`.

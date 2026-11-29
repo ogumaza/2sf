@@ -1,34 +1,21 @@
 // SPDX-License-Identifier: MIT
 
-// Reads and writes of a game's ARM9 code that the sets share: the words that a table expects, branches and calls.
+// Changes of a game's ARM9 code that the sets share: patches, branches, calls and the text fields of a stub's data. The
+// words that a table expects are ntdlib::ntr::GameWord (ntdlib/ntr/code.h).
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <span>
+#include <string_view>
+#include <vector>
 
 #include "ntdlib/arm/assembler.h"
 #include "ntdlib/ntr/code.h"
 
 namespace twosf::rip
 {
-
-// An instruction word of the game's code that a table expects: the word at `address` of the ARM9 binary, or of the ARM9
-// overlay `overlay`, decompressed.
-struct GameWord
-{
-    uint32_t address = 0;
-    uint32_t value = 0;
-    int overlay = -1; // -1 for the ARM9 binary
-};
-
-// The word at `address` of `arm9`, or nothing past either end.
-std::optional<uint32_t> WordAt(const ntdlib::ntr::LoadedCode& arm9, uint32_t address);
-
-// The first of `words` that `arm9` doesn't contain, or nothing when it contains every one. Each word must be one of the
-// ARM9 binary (overlay -1).
-std::optional<GameWord> MissingWord(const ntdlib::ntr::LoadedCode& arm9, std::span<const GameWord> words);
 
 // A change of the game's code that a set makes: the word or halfword (`bytes`, 4 or 2) at `address` of the ARM9 binary,
 // `expected` in the game, becomes `value`. A set patches a game's code only where the game can't reach its music
@@ -67,6 +54,13 @@ uint32_t BranchLink(uint32_t address, uint32_t target);
 
 // A call of the routine at `address`, in ARM code or, with bit 0 set, in Thumb code. It uses r12.
 void Call(ntdlib::arm::ArmAssembler& a, uint32_t address);
+
+// `text` in a field of `size` bytes, padded with zeros. A text of `size` bytes or more keeps its first `size` - 1, so
+// that a zero ends it. A stub keeps a name that it passes to the game's code in such a field.
+std::vector<uint8_t> TextField(std::string_view text, std::size_t size);
+
+// Writes `bytes` as words. Throws std::logic_error when their number isn't a multiple of 4.
+void EmitWords(ntdlib::arm::ArmAssembler& a, std::span<const uint8_t> bytes);
 
 // Call for code that runs only on the ARM9 (ARMv5TE): a Thumb routine takes blx r12, one instruction in place of Call's
 // veneer. A stub with room for little more than its calls fits. An ARM routine takes Call's code. Call keeps its

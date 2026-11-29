@@ -2,8 +2,8 @@
 
 // Tests the parts of a set for a game on the SDK's sound archive player (rip/sdat_set.h) that the stubs, the archive,
 // the table of games and the boots leave: the search of main memory for the sound heap, with and without a heap that
-// contains the others, the rule for music, the settings of the length analysis, the first number of each record, and
-// the checks of a mini's runs against the profile.
+// contains the others, the rule for music, the settings of the length analysis, the first number of each record, the
+// checks of a mini's runs against the profile, and the search of the game's code for a set without sequences.
 
 #include "rip/sdat_set.h"
 
@@ -16,13 +16,17 @@
 #include <vector>
 
 #include "ntdlib/ntr/archive_player.h"
+#include "ntdlib/ntr/code.h"
 #include "ntdlib/ntr/game_profiles.h"
 #include "ntdlib/ntr/length_model.h"
+#include "ntdlib/ntr/rom.h"
 #include "ntdlib/ntr/snd/driver.h"
 #include "ntdlib/ntr/sound.h"
 #include "ntdlib/sdat/formats.h"
 #include "ntdlib/sdat/layout.h"
+#include "ntdlib/testing/nds_files.h"
 #include "ntdlib/testing/sdat_files.h"
+#include "ntdlib/testing/sound_routines_code.h"
 #include "xsflib/bytes.h"
 #include "xsflib/rip/length.h"
 #include "xsflib/testing/check.h"
@@ -664,6 +668,44 @@ void TestLaterListsInLength()
     Check(plain && plain->length_ms == loop_from(386).length_ms, "no list without later lists");
 }
 
+// FindSdatCode on an image whose code has the SDK's update, its wait and the start-up decompressor, and no start of a
+// sequence (ntdlib's testing/sound_routines_code.h). A set with sequences is refused. A set without them gets the
+// update, the wait and the decompressor's body, with no start and no load. A set starts sequences with the SDK's start
+// or with the game's starts (StartsSequences).
+void TestCodeWithoutSequences()
+{
+    namespace code_files = ntdlib::testing::sound_routines_code;
+    code_files::Binary binary;
+    binary.Startup();
+    binary.Update(code_files::Binary::UpdateKind::kPlain);
+    binary.Wait();
+    binary.Leaves();
+    ntdlib::testing::nds_files::Image spec;
+    spec.arm9 = binary.Finish().bytes;
+    const std::vector<uint8_t> image = ntdlib::testing::nds_files::BuildImage(spec).first;
+    const ntdlib::ntr::Rom rom = ntdlib::ntr::Rom::Parse(image);
+    SdatCode without_start = TestCode(true);
+    without_start.start = 0;
+
+    std::string with_error;
+    std::string without_error;
+    const std::optional<SdatCode> with = twosf::rip::FindSdatCode(rom, with_error, true);
+    const std::optional<SdatCode> without = twosf::rip::FindSdatCode(rom, without_error, false);
+
+    Check(!with && with_error ==
+                       "the search of the game's code doesn't find the start of a sequence (NNS_SndArcPlayerStartSeq)",
+          "a set with sequences requires the start: " + with_error);
+    Check(without.has_value(), "a set without sequences: " + without_error);
+    Check(without && without->update == binary.At("update") && without->wait == binary.At("wait") &&
+              without->stub == binary.At("decompressor") + 8 && without->stub_end == binary.At("exit"),
+          "the update, the wait and the decompressor's body");
+    Check(without && without->start == 0 && without->load == 0 && !twosf::rip::StartsSequences(*without),
+          "no start and no load");
+    Check(twosf::rip::StartsSequences(TestCode(true)) && twosf::rip::StartsSequences(GameStubCode()) &&
+              !twosf::rip::StartsSequences(without_start),
+          "the SDK's start or the game's starts");
+}
+
 } // namespace
 
 int main()
@@ -683,6 +725,7 @@ int main()
     TestLaterTickCommands();
     TestChannelLocks();
     TestLaterListsInLength();
+    TestCodeWithoutSequences();
 
     return xsflib::testing::Summary("sdat_set");
 }

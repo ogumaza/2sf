@@ -200,7 +200,7 @@ void TestLibraryRead()
 
 // A boot must let the stub run with the sound heap at the address of the game's boot with no backup memory
 // (rip::HookProblem with a heap). A first boot with no heap gives HookProblem's message. A boot with a heap fails
-// against a first boot with none.
+// against a first boot with none. Without the requirement of a heap, boots without one pass.
 void TestHookProblemWithHeap()
 {
     twosf::rip::HookState hook;
@@ -225,6 +225,18 @@ void TestHookProblemWithHeap()
     // `no_heap.heap` was reset from the game's heap. A call that read its address would find the game's address.
     Check(twosf::rip::HookProblem(hook, no_heap.heap) == "the sound heap is elsewhere at the hook",
           "a heap at the hook and none on the first boot");
+
+    // A set whose code starts no sequence requires no heap. Where one boot has a heap, every boot has it at its
+    // address.
+    constexpr bool kNoHeapRequired = false;
+    Check(!twosf::rip::HookProblem(no_heap, kNoHeapRequired), "no heap, none required");
+    Check(!twosf::rip::HookProblem(no_heap, no_heap.heap, kNoHeapRequired), "no heap on either boot, none required");
+    Check(!twosf::rip::HookProblem(hook, hook.heap, kNoHeapRequired), "the heap at its address, none required");
+    Check(
+        twosf::rip::HookProblem(hook, no_heap.heap, kNoHeapRequired) == "the sound heap is elsewhere at the hook" &&
+            twosf::rip::HookProblem(no_heap, hook.heap, kNoHeapRequired) == "the sound heap is elsewhere at the hook" &&
+            twosf::rip::HookProblem(hook, elsewhere, kNoHeapRequired) == "the sound heap is elsewhere at the hook",
+        "a heap on one boot only, or at another address, none required");
 }
 
 // Emits a read of 0x200 bytes of the card, with the plain read command, from the card's address in r1 into main memory

@@ -31,11 +31,14 @@
 #include "xsflib/rip/length.h"
 
 #include "rip/boots.h"
+#include "rip/dse_set.h"
 #include "rip/library_name.h"
 #include "rip/mini_render.h"
 #include "rip/profile.h"
 #include "rip/set.h"
+#include "rip/spd_set.h"
 #include "tools/dse_rip.h"
+#include "tools/krawall_rip.h"
 #include "tools/messages.h"
 #include "tools/sdat_rip.h"
 #include "tools/set_files.h"
@@ -51,25 +54,27 @@ constexpr char kUsage[] =
     "\n"
     "Rips each Nintendo DS cartridge image into a .2sflib, a .mini2sf for each song and a playlist,\n"
     "!playlist.m3u, in a folder next to it that's named after it with \"_2sf\" added. The library is the\n"
-    "game's image, cut to what the music reads, with a stub that starts the song whose number the mini\n"
-    "stores. The game's sound driver plays it.\n"
+    "game's image, cut to what the music reads, with a stub that starts the song that the mini names.\n"
+    "The game's sound driver plays it.\n"
     "\n"
     "Games: Beat City (USA), the three Pokémon Mystery Dungeon: Explorers games (USA), Super Princess\n"
-    "Peach (USA), and games on the SDK's sound archives (SDAT) whose sound routines 2sfrip finds, such\n"
-    "as The Legend of Zelda: Phantom Hourglass (USA), Spirit Tracks (USA, Europe), Four Swords\n"
-    "Anniversary Edition (USA, Europe), Pokémon Mystery Dungeon: Blue Rescue Team (USA), Pokémon\n"
-    "Diamond, Pearl, Platinum, HeartGold, SoulSilver, Black, White, Black 2 and White 2 (USA) and Mario\n"
-    "Kart DS (USA). 2sfrip runs every mini of a game on the SDK's archives on its model of the DS, and\n"
-    "refuses the game when one fails. Such a set contains the archive's streams too: each stream file\n"
-    "goes in a library of its own. A game that runs only on a DSi runs in the model's DSi mode, and its\n"
-    "set plays only in 2sf's player.\n"
+    "Peach (USA), M&M's Break 'Em (USA), and games on the SDK's sound archives (SDAT) whose sound\n"
+    "routines 2sfrip finds, such as The Legend of Zelda: Phantom Hourglass (USA), Spirit Tracks (USA,\n"
+    "Europe), Four Swords Anniversary Edition (USA, Europe), Pokémon Mystery Dungeon: Blue Rescue Team\n"
+    "(USA), Pokémon Diamond, Pearl, Platinum, HeartGold, SoulSilver, Black, White, Black 2 and White 2\n"
+    "(USA), Mario Kart DS (USA), and the songs of n-Space's music player in Call of Duty 4: Modern\n"
+    "Warfare (USA) and 007: Blood Stone (USA). 2sfrip runs every mini of a game on the SDK's archives on\n"
+    "its model of the DS, and refuses the game when one fails. Such a set contains the archive's streams\n"
+    "too: each stream file goes in a library of its own. A game that runs only on a DSi runs in the\n"
+    "model's DSi mode, and its set plays only in 2sf's player.\n"
     "\n"
     "options:\n"
     "  -o, --output DIR     put the rips in DIR\n"
     "  --list               list the songs, then stop\n"
     "  --only REGEX         rip only the songs whose name, such as \"Song 81\" or \"SEQ_12\", or title matches\n"
     "  --effects            rip the sound effects too\n"
-    "  --stream-files       write the game's stream files (.strm) beside the set, in place of stream minis\n"
+    "  --stream-files       write the game's stream files (.strm) beside the set, in place of stream minis,\n"
+    "                       and a .txtp for each song that chains streams. They play at full level\n"
     "  --bgm                rip only the music (the default)\n"
     "  --no-length          omit the length and fade tags\n"
     "  --jobs N             the number of songs that run at once (default: the number of CPU threads)\n"
@@ -225,10 +230,11 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
             return twosf::tools::Refuse(input, "the image's secure area is encrypted. Decrypt the image, then rip it.");
         }
 
-        const std::vector<std::string_view> universomo_games = twosf::rip::SupportedGames();
-        const bool dse = twosf::tools::IsDseGame(rom);
-        const bool spd = twosf::tools::IsSpdGame(rom);
-        if (!dse && !spd && std::ranges::find(universomo_games, rom.Header().game_code) == universomo_games.end())
+        const std::string_view game_code = rom.Header().game_code;
+        const bool dse = twosf::rip::ListsDseGame(game_code);
+        const bool spd = twosf::rip::ListsSpdGame(game_code);
+        const bool krawall = twosf::rip::ListsKrawallGame(game_code);
+        if (!dse && !spd && !krawall && !twosf::rip::ListsUniversomoGame(game_code))
         {
             return twosf::tools::RipSdat(input, rom, o, {.effects = o.effects, .stream_files = o.stream_files}, names);
         }
@@ -249,8 +255,13 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
             return twosf::tools::RipSpd(input, rom, o, o.effects, names);
         }
 
+        if (krawall)
+        {
+            return twosf::tools::RipKrawall(input, rom, o, o.effects, names);
+        }
+
         std::string error;
-        const twosf::rip::UniversomoProfile* profile = twosf::rip::FindProfile(rom, error);
+        const twosf::rip::UniversomoProfile* profile = twosf::rip::FindUniversomoProfile(rom, error);
         if (profile == nullptr)
         {
             return twosf::tools::Refuse(input, error);
@@ -259,7 +270,7 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
         const std::vector<universomo::Sound> sounds =
             universomo::ReadSoundTable(FileOf(rom, std::string(profile->sound_table)));
         std::fprintf(stderr, "%s: %s, Universomo's driver, %zu songs\n", input.c_str(),
-                     twosf::rip::LibraryBase(profile->game_code).c_str(), sounds.size());
+                     twosf::rip::LibraryBase(profile->game.game_code).c_str(), sounds.size());
         if (o.list)
         {
             for (uint32_t song = 0; song < sounds.size(); ++song)
@@ -278,57 +289,16 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
             return twosf::tools::Refuse(input, "no song to rip");
         }
 
-        // The game's boot as a set runs it: the set's image with every file. The library keeps the files that any of
-        // its boots (rip/boots.h) reads before the main loop. On each boot, the library's boot must then match that
-        // boot exactly (rip::DifferentBoot). The two images differ only in the files that the library leaves out.
-        const std::optional<twosf::rip::SetImage> whole =
-            twosf::rip::MakeSetImage(rom, *profile, twosf::rip::EveryFile(rom), error);
-        if (!whole)
+        // The library, and the boots that the minis run on.
+        const std::optional<twosf::rip::MainLoopSet> library =
+            twosf::rip::MakeMainLoopSet(rom, profile->game, twosf::rip::BuildStub(*profile), error);
+        if (!library)
         {
             return twosf::tools::Refuse(input, error);
         }
 
-        const ntdlib::ntr::Rom whole_rom = ntdlib::ntr::Rom::Parse(whole->image);
-        const std::vector<ntdlib::ntr::BackupMemory> backups = twosf::rip::BootBackups(rom.Header().game_code);
-        std::vector<twosf::rip::MainLoopBoot> boots;
-        std::set<uint32_t> boot_files;
-        for (const ntdlib::ntr::BackupMemory& backup : backups)
-        {
-            const auto boot_whole = [&]
-            {
-                return twosf::rip::BootToMainLoop(whole_rom, *profile, backup);
-            };
-            const twosf::rip::MainLoopBoot& boot = boots.emplace_back(twosf::rip::RunOnBoot(backup, boot_whole));
-            if (!boot.reached)
-            {
-                return twosf::tools::Refuse(
-                    input, "the boot doesn't reach the main loop within 10 seconds" + twosf::rip::OnBoot(backup));
-            }
-            boot_files.insert(boot.files.begin(), boot.files.end());
-        }
-
-        std::optional<twosf::rip::SetImage> set = twosf::rip::MakeSetImage(rom, *profile, boot_files, error);
-        if (!set)
-        {
-            return twosf::tools::Refuse(input, error);
-        }
-
-        const ntdlib::ntr::Rom set_rom = ntdlib::ntr::Rom::Parse(set->image);
-        std::vector<twosf::rip::MainLoopBoot> set_boots;
-        for (const ntdlib::ntr::BackupMemory& backup : backups)
-        {
-            const auto boot_set = [&]
-            {
-                return twosf::rip::BootToMainLoop(set_rom, *profile, backup);
-            };
-            set_boots.push_back(twosf::rip::RunOnBoot(backup, boot_set));
-        }
-
-        if (const std::optional<std::size_t> unlike = twosf::rip::DifferentBoot(boots, set_boots))
-        {
-            return twosf::tools::Refuse(input, "the library's boot differs from the game's at the main loop" +
-                                                   twosf::rip::OnBoot(backups[*unlike]));
-        }
+        const twosf::rip::SetImage& set = library->set;
+        const std::vector<ntdlib::ntr::BackupMemory>& backups = library->backups;
 
         // Each song's file is read before the analysis. A damaged one then stops the rip.
         std::vector<universomo::Song> songs;
@@ -346,7 +316,7 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
 
             try
             {
-                job.timing = SongTiming(*set, *profile, songs[job.index - 1], job, backups);
+                job.timing = SongTiming(set, *profile, songs[job.index - 1], job, backups);
             }
             catch (const std::exception& e)
             {
@@ -354,7 +324,7 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
                 return true;
             }
 
-            twosf::rip::SetImage mini = *set;
+            twosf::rip::SetImage mini = set;
             twosf::rip::SetSong(mini, job.song, job.loops);
             twosf::rip::PrintRenderReport(
                 job.label, twosf::rip::TimeFromPlayer(std::move(mini.image), 0.0, job.label, *job.timing));
@@ -370,10 +340,10 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
         for (const Job& job : jobs)
         {
             minis.push_back(
-                {.title = job.label, .block = twosf::rip::MiniBlock(*set, job.song, job.loops), .timing = job.timing});
+                {.title = job.label, .block = twosf::rip::MiniBlock(set, job.song, job.loops), .timing = job.timing});
         }
 
-        return twosf::tools::WriteSet(input, rom, set->image, {.minis = std::move(minis)}, o, names);
+        return twosf::tools::WriteSet(input, rom, set.image, {.minis = std::move(minis)}, o, names);
     }
     catch (const std::exception& e)
     {

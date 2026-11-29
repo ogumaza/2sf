@@ -101,8 +101,8 @@ inline void EmitSoundOn(ntdlib::arm::ArmAssembler& a)
 }
 
 // An ARM7 binary that turns the sound unit on, starts channel 6 with the control word `control` on `buffer`, words of
-// 8-bit samples, and halts for good.
-inline std::vector<uint8_t> Channel6Arm7(std::span<const uint32_t> buffer, uint32_t control)
+// 8-bit samples, and halts for good. With `delay`, it first counts down from `delay`, so that the channel starts later.
+inline std::vector<uint8_t> Channel6Arm7(std::span<const uint32_t> buffer, uint32_t control, uint32_t delay = 0)
 {
     constexpr uint32_t kBuffer = kArm7Base + 0x100;
     constexpr uint32_t kChannel6Control = 0x04000460;
@@ -113,6 +113,15 @@ inline std::vector<uint8_t> Channel6Arm7(std::span<const uint32_t> buffer, uint3
 
     ntdlib::arm::ArmAssembler a(kArm7Base);
     const int halt = a.NewLabel();
+    if (delay != 0)
+    {
+        const int wait = a.NewLabel();
+        a.LoadConstant(2, delay);
+        a.Bind(wait);
+        a.Sub(2, 2, 1, true);
+        a.B(wait, ntdlib::arm::Condition::kNe);
+    }
+
     EmitSoundOn(a);
     a.LoadConstant(1, kChannel6Source);
     a.LoadConstant(0, kBuffer);

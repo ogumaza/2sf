@@ -13,11 +13,9 @@
 namespace twosf::tools
 {
 
-// Whether 2sfrip rips the game in `rom` as a game on DSE: whether its table of DSE's routines lists the game.
-bool IsDseGame(const ntdlib::ntr::Rom& rom);
-
-// Rips `rom`, read from `input`, into a set of its music. `effects` selects the sound effects too. 2sfrip doesn't rip
-// them from a game on DSE yet. Returns 1 if the rip fails, or 0.
+// Rips `rom`, read from `input`, into a set of its music. `effects` adds the streams of sound effects
+// (rip::DseStreamKind::effects). 2sfrip doesn't rip the sequenced sound effects of a game on DSE yet. Returns 1 if the
+// rip fails, or 0.
 int RipDse(const std::string& input, const ntdlib::ntr::Rom& rom, const xsflib::cli::RipOptions& o, bool effects,
            xsflib::cli::FileNameRegistries& names);
 

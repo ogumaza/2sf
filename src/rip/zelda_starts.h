@@ -319,7 +319,7 @@ struct SpiritTracks
     // write, the mixer's vtable (the update at +0x08, the set of a state at +0x0C), the effects' handle, the SDK's
     // loaders, the locks of the channels, the request's call of the effects' start and its write of variable 0 for id
     // 2, and the start's split of the id and its call of NNS_SndArcPlayerStartSeqArc.
-    static constexpr std::array<GameWord, 33> kWords = {{
+    static constexpr std::array<ntdlib::ntr::GameWord, 33> kWords = {{
         {kStManagerStart + At.shift, 0xE92D4FF8, 0},                // stmfd sp!, {r3-r11, lr}
         {kStHandleStart + At.shift, 0xE92D43F8, 0},                 // stmfd sp!, {r3-r9, lr}
         {kStMixerState + At.shift, 0xE92D4010, 0},                  // stmfd sp!, {r4, lr}
@@ -414,7 +414,7 @@ constexpr std::array<GameStateEntry, 3> kPhStates = {{
     {"SEQ_103", "_GHOST_SHIP", kPhGhostShip},
 }};
 
-constexpr std::array<GameWord, 14> kPhWords = {{
+constexpr std::array<ntdlib::ntr::GameWord, 14> kPhWords = {{
     {kPhStart, 0xE92D41F8, 0},       // stmfd sp!, {r3-r8, lr}
     {kPhHandleStart, 0xE92D40F8, 0}, // stmfd sp!, {r3-r7, lr}
     {kPhTrackVolume, 0xE92D4008},    // stmfd sp!, {r3, lr}

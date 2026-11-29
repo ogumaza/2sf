@@ -195,8 +195,42 @@ void TestSetArchive()
           "an archive that doesn't cut stays whole and reserves nothing");
 }
 
+// FindSoundArchive takes the first archive with a sequence, else the first with a stream. An archive with neither
+// counts as none. Where sequences are required, an archive of streams alone counts as none.
+void TestFindSoundArchive()
+{
+    sdat::ArchiveModel streams_only;
+    streams_only.streams = {sdat::StreamInfo{.file_id = 0, .volume = 100}};
+    streams_only.files = {std::vector<uint8_t>(64, 1)};
+    streams_only.file_alignment = 4;
+    sdat::ArchiveModel empty = streams_only;
+    empty.streams.clear();
+    const auto find =
+        [](const std::vector<std::pair<std::string, std::vector<uint8_t>>>& files, bool sequences_required = false)
+    {
+        ntdlib::testing::nds_files::Image spec;
+        spec.files = files;
+        const auto [image, ids] = ntdlib::testing::nds_files::BuildImage(spec);
+        const ntdlib::ntr::Rom rom = ntdlib::ntr::Rom::Parse(image);
+        const std::optional<twosf::rip::SoundArchive> found =
+            twosf::rip::FindSoundArchive(rom, std::set<uint32_t>(ids.begin(), ids.end()), sequences_required);
+        return found ? std::optional<uint32_t>(std::ranges::find(ids, found->file_id) - ids.begin()) : std::nullopt;
+    };
+
+    const std::vector<uint8_t> with_sequences = sdat::BuildArchive(ArchiveModel());
+    Check(find({{"a.sdat", sdat::BuildArchive(streams_only)}, {"b.sdat", with_sequences}}) == 1,
+          "the archive with a sequence comes first");
+    Check(find({{"a.sdat", sdat::BuildArchive(empty)}, {"b.sdat", sdat::BuildArchive(streams_only)}}) == 1,
+          "an archive with streams and no sequence");
+    Check(!find({{"a.sdat", sdat::BuildArchive(empty)}}), "an archive with neither");
+    Check(!find({{"a.sdat", sdat::BuildArchive(streams_only)}}, true), "streams alone where sequences are required");
+    Check(find({{"a.sdat", sdat::BuildArchive(streams_only)}, {"b.sdat", with_sequences}}, true) == 1,
+          "the archive with a sequence where sequences are required");
+}
+
 // After the hook, the guard of the card reads passes a read of a file that the set keeps and fails one of a file that
-// it leaves out: a reserved file contains zeros in the image.
+// it leaves out: a reserved file contains zeros in the image. Reads of the file name table and the FAT pass: the SDK's
+// file system reads them when a game opens a file.
 void TestGuard()
 {
     ntdlib::testing::nds_files::Image spec;
@@ -214,10 +248,12 @@ void TestGuard()
     twosf::rip::GuardCardReads(machine, rom, ids[0], archive, {3}, 0, fail);
 
     machine.on_card_read(start + archive.files[0].offset, 4);
+    machine.on_card_read(rom.Header().fnt_offset, 4);
+    machine.on_card_read(rom.Header().fat_offset, 4);
     const std::size_t after_kept = errors.size();
     machine.on_card_read(start + archive.files[3].offset, 4);
 
-    Check(after_kept == 0, "a read of a file that the set keeps passes");
+    Check(after_kept == 0, "reads of a file that the set keeps, the file name table and the FAT pass");
     Check(errors.size() == 1, "a read of a file that the set leaves out fails");
 }
 
@@ -281,6 +317,7 @@ int main()
     TestPageOffsets();
     TestCutPages();
     TestSetArchive();
+    TestFindSoundArchive();
     TestGuard();
     TestGuardInDsiImage();
 

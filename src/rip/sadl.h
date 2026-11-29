@@ -82,8 +82,12 @@ uint32_t SadlLoopStart(const SadlHeader& header);
 std::vector<std::vector<int16_t>> DecodeSadl(std::span<const uint8_t> file, const SadlHeader& header, uint32_t frames,
                                              SadlBuild build);
 
+// The sample that the player of `build` writes for silence in a stream of `header`'s coding. The later build adds 32 to
+// each sample at the full rate.
+int16_t SadlSilence(const SadlHeader& header, SadlBuild build);
+
 // Whether any sample of any channel of `file`, up to SadlSamples, as the player of `build` decodes it, differs from the
-// decoder's output for silence by more than xsflib::kSilenceLevel.
+// decoder's output for silence (SadlSilence) by more than xsflib::kSilenceLevel.
 bool SadlAudible(std::span<const uint8_t> file, const SadlHeader& header, SadlBuild build);
 
 } // namespace twosf::rip

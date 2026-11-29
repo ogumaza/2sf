@@ -28,6 +28,7 @@ namespace arm = ntdlib::arm;
 using twosf::rip::SpdCode;
 using twosf::rip::SpdStart;
 using twosf::testing::kBase;
+using twosf::testing::kReturn;
 using twosf::testing::kStack;
 using twosf::testing::Memory;
 using xsflib::testing::Check;
@@ -54,7 +55,6 @@ void WriteGameRoutines(Memory& memory, const SpdCode& code)
     load.Pool();
     const std::vector<uint8_t> load_bytes = load.Finish();
     std::memcpy(memory.At(code.load_set_b), load_bytes.data(), load_bytes.size());
-    constexpr uint32_t kReturn = 0xE12FFF1E; // bx lr
     xsflib::StoreLe32(memory.At(code.play), kReturn);
     xsflib::StoreLe32(memory.At(code.sound_frame), kReturn);
     xsflib::StoreLe32(memory.At(code.branch_flag_1), kReturn);

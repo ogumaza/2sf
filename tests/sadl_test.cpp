@@ -14,42 +14,16 @@
 #include "xsflib/bytes.h"
 #include "xsflib/testing/check.h"
 
+#include "sadl_file.h"
+
 namespace
 {
 
 using twosf::rip::SadlBuild;
 using twosf::rip::SadlHeader;
+using twosf::testing::kSadlDataStart;
+using twosf::testing::SadlFile;
 using xsflib::testing::Check;
-
-constexpr uint32_t kDataStart = 0x100;
-
-// A stream of `channels` channels in `coding` whose data contains `frames` frames of each channel: the first frame of
-// each channel is `frame`, and the others are silent. With `loop`, the loop runs from the second frame to the end.
-std::vector<uint8_t> Stream(uint8_t coding, uint8_t channels, uint32_t frames, const std::vector<uint8_t>& frame,
-                            bool loop)
-{
-    const uint32_t end = kDataStart + 16 * channels * frames;
-    std::vector<uint8_t> file(end, 0x80);
-    std::fill(file.begin(), file.begin() + kDataStart, uint8_t{0});
-    file[0] = 's';
-    file[1] = 'a';
-    file[2] = 'd';
-    file[3] = 'l';
-    file[0x31] = loop ? 1 : 0;
-    file[0x32] = channels;
-    file[0x33] = coding;
-    xsflib::StoreLe16(&file[0x3A], 16);
-    xsflib::StoreLe32(&file[0x40], end);
-    xsflib::StoreLe32(&file[0x48], kDataStart);
-    xsflib::StoreLe32(&file[0x54], kDataStart + 16 * channels);
-    xsflib::StoreLe32(&file[0x58], end);
-    for (uint8_t channel = 0; channel < channels; channel++)
-    {
-        std::copy(frame.begin(), frame.end(), file.begin() + kDataStart + 16 * channel);
-    }
-
-    return file;
-}
 
 // A frame with the filter 1 (60/64 of the previous sample) and a shift of 0: the values 1, 0, -1, then zeros. Each
 // byte is stored XOR 0x80: byte 0 contains 1 and 0, byte 1 contains -1 and 0, and byte 15 contains the filter and 12.
@@ -66,11 +40,12 @@ std::vector<uint8_t> TestFrame()
 // The header and the files that the player can't play.
 void TestHeader()
 {
-    const std::vector<uint8_t> stream = Stream(0xB4, 2, 4, TestFrame(), true);
+    const std::vector<uint8_t> stream = SadlFile(0xB4, 2, 4, TestFrame(), true);
     const std::optional<SadlHeader> header = twosf::rip::ReadSadlHeader(stream);
     Check(header && header->channels == 2 && header->coding == 0xB4 && header->loop &&
-              header->data_start == kDataStart && header->data_end == kDataStart + 128 &&
-              header->loop_start == kDataStart + 32 && header->loop_end == kDataStart + 128 && header->cutoff == 0,
+              header->data_start == kSadlDataStart && header->data_end == kSadlDataStart + 128 &&
+              header->loop_start == kSadlDataStart + 32 && header->loop_end == kSadlDataStart + 128 &&
+              header->cutoff == 0,
           "the header's fields");
 
     const auto refused = [&stream](std::size_t offset, uint8_t value)
@@ -97,8 +72,8 @@ void TestHeader()
 // stream with a loop plays to the loop's end.
 void TestSamples()
 {
-    const SadlHeader full = twosf::rip::ReadSadlHeader(Stream(0xB4, 2, 4, TestFrame(), true)).value();
-    const SadlHeader half = twosf::rip::ReadSadlHeader(Stream(0xB2, 1, 5, TestFrame(), false)).value();
+    const SadlHeader full = twosf::rip::ReadSadlHeader(SadlFile(0xB4, 2, 4, TestFrame(), true)).value();
+    const SadlHeader half = twosf::rip::ReadSadlHeader(SadlFile(0xB2, 1, 5, TestFrame(), false)).value();
     Check(twosf::rip::SadlUpsampling(full) == 1 && twosf::rip::SadlUpsampling(half) == 2, "the upsampling");
     Check(twosf::rip::SadlSamples(full) == 120 && twosf::rip::SadlLoopStart(full) == 30,
           "a loop from the second of four frames");
@@ -116,7 +91,7 @@ void TestSamples()
 //    60 * -31744 / 64 = -29760, -29760 / 64 = -465, and 32 more: -433.
 void TestFullRate()
 {
-    const std::vector<uint8_t> stream = Stream(0xB4, 1, 2, TestFrame(), false);
+    const std::vector<uint8_t> stream = SadlFile(0xB4, 1, 2, TestFrame(), false);
     const SadlHeader header = twosf::rip::ReadSadlHeader(stream).value();
     const std::vector<std::vector<int16_t>> earlier = twosf::rip::DecodeSadl(stream, header, 1, SadlBuild::kEarlier);
     const std::vector<std::vector<int16_t>> later = twosf::rip::DecodeSadl(stream, header, 1, SadlBuild::kLater);
@@ -135,7 +110,7 @@ void TestFullRate()
 // 2048, then 4096 with no 32 added, then the mean of 4096 and 3840 and 3840.
 void TestHalfRate()
 {
-    const std::vector<uint8_t> stream = Stream(0xB2, 1, 1, TestFrame(), false);
+    const std::vector<uint8_t> stream = SadlFile(0xB2, 1, 1, TestFrame(), false);
     const SadlHeader header = twosf::rip::ReadSadlHeader(stream).value();
     const std::vector<int16_t> earlier = twosf::rip::DecodeSadl(stream, header, 1, SadlBuild::kEarlier)[0];
     const std::vector<int16_t> later = twosf::rip::DecodeSadl(stream, header, 1, SadlBuild::kLater)[0];
@@ -154,12 +129,37 @@ void TestHalfRate()
 // 32 in the later. Neither is sound.
 void TestAudible()
 {
-    const std::vector<uint8_t> loud = Stream(0xB4, 2, 3, TestFrame(), false);
-    const std::vector<uint8_t> silent = Stream(0xB4, 2, 3, std::vector<uint8_t>(16, 0x80), false);
+    const std::vector<uint8_t> loud = SadlFile(0xB4, 2, 3, TestFrame(), false);
+    const std::vector<uint8_t> silent = SadlFile(0xB4, 2, 3, std::vector<uint8_t>(16, 0x80), false);
     for (const SadlBuild build : {SadlBuild::kEarlier, SadlBuild::kLater})
     {
         Check(twosf::rip::SadlAudible(loud, twosf::rip::ReadSadlHeader(loud).value(), build), "a stream with sound");
         Check(!twosf::rip::SadlAudible(silent, twosf::rip::ReadSadlHeader(silent).value(), build), "a silent stream");
+    }
+}
+
+// SadlSilence gives the sample that each build of the decoder writes for a silent stream, at both rates: 0 for the
+// earlier build, and for the later build 32 at the full rate and 0 at half the rate.
+void TestSilence()
+{
+    for (const uint8_t coding : {uint8_t{0xB4}, uint8_t{0xB2}})
+    {
+        const std::vector<uint8_t> silent = SadlFile(coding, 2, 3, std::vector<uint8_t>(16, 0x80), false);
+        const SadlHeader header = twosf::rip::ReadSadlHeader(silent).value();
+        for (const SadlBuild build : {SadlBuild::kEarlier, SadlBuild::kLater})
+        {
+            const int16_t silence = twosf::rip::SadlSilence(header, build);
+            const std::vector<std::vector<int16_t>> channels = twosf::rip::DecodeSadl(silent, header, 3, build);
+            const auto is_silence = [silence](int16_t sample)
+            {
+                return sample == silence;
+            };
+            const bool full_later = coding == 0xB4 && build == SadlBuild::kLater;
+            Check(channels.size() == 2 && !channels[0].empty() && std::ranges::all_of(channels[0], is_silence) &&
+                      std::ranges::all_of(channels[1], is_silence) && silence == (full_later ? 32 : 0),
+                  "the decoder writes the silence of coding " + std::to_string(coding) + ", build " +
+                      std::to_string(static_cast<int>(build)) + ": " + std::to_string(silence));
+        }
     }
 }
 
@@ -172,6 +172,7 @@ int main()
     TestFullRate();
     TestHalfRate();
     TestAudible();
+    TestSilence();
 
     return xsflib::testing::Summary("sadl");
 }

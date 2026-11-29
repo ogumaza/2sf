@@ -17,6 +17,7 @@
 #include <span>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "ntdlib/arm/routine.h"
@@ -28,6 +29,7 @@
 #include "ntdlib/ntr/snd/driver.h"
 #include "ntdlib/ntr/sound.h"
 #include "ntdlib/sdat/decode.h"
+#include "ntdlib/wave/adpcm.h"
 #include "xsflib/bytes.h"
 #include "xsflib/rip/length.h"
 #include "xsflib/text.h"
@@ -54,9 +56,6 @@ constexpr std::size_t kReadLimit = 64;
 // A stream's record: the player's priority (a byte at 5) and the stream player (a byte at 6).
 constexpr int32_t kPriorityField = 5;
 constexpr int32_t kPlayerField = 6;
-
-// The step from the hook until the stream's channels sound: an output sample of the sound unit.
-constexpr uint64_t kSampleStep = 1024;
 
 // The clock of a channel's timer: half the system clock. The command that sets up a channel gives the ticks of a
 // sample, whose negative the driver writes to the channel's timer.
@@ -109,8 +108,15 @@ bool MatchStreamStart(const arm::Routine& routine, const std::set<uint32_t>& pre
            calls[1]->arguments[0] == Value::Argument(0);
 }
 
-// Each channel's first block of `stream`, as the file stores it and decoded to 16-bit PCM: two for each channel, in the
-// channels' order. The SDK's stream player decodes blocks of IMA-ADPCM on the ARM9.
+// Channel `channel` of `stream` as the SDK's stream player writes it to its buffer, in 16-bit PCM. The player decodes
+// IMA-ADPCM on the ARM9 in software, with IMA's step: it clamps at -32768, where the DS's hardware clamps at -32767.
+std::vector<int16_t> StreamPlayerSamples(const sdat::Stream& stream, uint32_t channel)
+{
+    return sdat::DecodeStream(stream, channel, ntdlib::wave::ImaAdpcmNext);
+}
+
+// Each channel's first block of `stream`, as the file stores it and as the SDK's stream player decodes it
+// (StreamPlayerSamples): two for each channel, in the channels' order.
 std::vector<std::vector<uint8_t>> StreamHeads(const sdat::Stream& stream)
 {
     std::vector<std::vector<uint8_t>> heads;
@@ -119,7 +125,7 @@ std::vector<std::vector<uint8_t>> StreamHeads(const sdat::Stream& stream)
         const std::span<const uint8_t> block = stream.Block(channel, 0);
         heads.emplace_back(block.begin(), block.end());
 
-        const std::vector<int16_t> samples = sdat::DecodeStream(stream, channel);
+        const std::vector<int16_t> samples = StreamPlayerSamples(stream, channel);
         std::vector<uint8_t> decoded;
         for (std::size_t i = 0; i < samples.size() && i < stream.block_samples; i++)
         {
@@ -131,23 +137,47 @@ std::vector<std::vector<uint8_t>> StreamHeads(const sdat::Stream& stream)
     return heads;
 }
 
-// The stream's channels whose first block is at the data of `setup` in `memory`, the DS's main memory, by the heads of
-// StreamHeads. The channel plays the stream player's buffer. The buffer can be shorter than a block: a stream of PCM
-// may store each channel as one block. It then contains the block's start. A silent start matches several.
-std::set<uint32_t> ChannelsAt(std::span<const uint8_t> memory, const ChannelSetup& setup,
-                              const std::vector<std::vector<uint8_t>>& heads)
+// The bytes of a 16-bit sample.
+constexpr uint32_t kPcm16Bytes = 2;
+
+// Whether the data of `setup` in `memory`, the DS's main memory, contains `head` from its byte `place`, wrapping around
+// to the data's start at the end of its bytes. Where the head is longer than the data, the data must equal the head's
+// start.
+bool RingContains(std::span<const uint8_t> memory, const ChannelSetup& setup, uint32_t place,
+                  std::span<const uint8_t> head)
 {
-    std::set<uint32_t> channels;
-    for (std::size_t i = 0; i < heads.size(); i++)
+    const std::size_t bytes = std::min<std::size_t>(head.size(), setup.bytes);
+    if (bytes == 0 || place >= setup.bytes)
     {
-        const std::size_t bytes = std::min<std::size_t>(heads[i].size(), setup.bytes);
-        if (bytes > 0 && ntr::MainMemoryContains(memory, setup.data, std::span(heads[i]).first(bytes)))
-        {
-            channels.insert(static_cast<uint32_t>(i / 2));
-        }
+        return false;
     }
 
-    return channels;
+    const std::size_t first = std::min<std::size_t>(bytes, setup.bytes - place);
+
+    return ntr::MainMemoryContains(memory, setup.data + place, head.first(first)) &&
+           ntr::MainMemoryContains(memory, setup.data, head.subspan(first, bytes - first));
+}
+
+// Records the setup of a PCM channel by `command`, a command of kSetUpPcmChannel. Where `rate` is given, a setup at
+// another rate plays something else, and the channel has no setup.
+void RecordSetup(const ntr::snd::Command& command, std::map<uint32_t, ChannelSetup>& setups, std::optional<double> rate)
+{
+    // The loop's start and its length count words of 4 bytes.
+    const ntr::snd::PcmChannelSetup setup = ntr::snd::ReadPcmChannelSetup(command);
+    const auto channel = static_cast<uint32_t>(setup.channel);
+    if (rate && !AtRate(static_cast<uint32_t>(setup.timer), *rate))
+    {
+        setups.erase(channel);
+        return;
+    }
+
+    setups[channel] = {
+        .data = setup.data,
+        .bytes = 4 * (static_cast<uint32_t>(setup.loop_start) + static_cast<uint32_t>(setup.loop_length)),
+        .timer = static_cast<uint32_t>(setup.timer),
+        .format = static_cast<uint32_t>(setup.format),
+        .loops = setup.loop == 1,
+        .loop_start = static_cast<uint32_t>(setup.loop_start)};
 }
 
 // How `command`, after the command that starts the stream's channels of `start`, changes what the stream plays, by the
@@ -161,6 +191,11 @@ std::optional<std::string> ChangeAfterStart(const ntr::snd::Command& command, Ch
     for (const uint32_t channel : start.hardware)
     {
         stream_mask |= 1u << channel;
+    }
+    uint32_t others_mask = 0;
+    for (const uint32_t channel : start.others)
+    {
+        others_mask |= 1u << channel;
     }
     const bool masked = (command.args[0] & stream_mask) != 0;
 
@@ -187,6 +222,7 @@ std::optional<std::string> ChangeAfterStart(const ntr::snd::Command& command, Ch
         {
             return "stops one of the stream's channels";
         }
+        start.ended = start.ended || (masked && start.silence_ends);
         return std::nullopt;
 
     case CommandId::kChannelTimer:
@@ -198,15 +234,29 @@ std::optional<std::string> ChangeAfterStart(const ntr::snd::Command& command, Ch
 
     case CommandId::kChannelVolume:
         {
+            const ChannelLevel level = {.volume = command.args[1], .divider = command.args[2]};
+            const bool silent = (level.volume & kVolumeBits) == 0;
+            if ((command.args[0] & others_mask) != 0 && !silent)
+            {
+                return "sounds another channel of the stream player";
+            }
             if (!masked)
             {
                 return std::nullopt;
             }
 
-            const ChannelLevel level = {.volume = command.args[1], .divider = command.args[2]};
-            if ((level.volume & kVolumeBits) == 0)
+            if (silent && start.silence_ends && ends_in_run)
+            {
+                start.ended = true;
+                return std::nullopt;
+            }
+            if (silent)
             {
                 return "silences one of the stream's channels";
+            }
+            if (start.ended)
+            {
+                return "sounds one of the stream's channels after the stream's end";
             }
             if (start.level && *start.level != level)
             {
@@ -237,7 +287,481 @@ void CheckSetupLoops(const ChannelStart& start, const StreamTarget& target,
     }
 }
 
+// The open channels of `setups` in `machine`'s sound unit, as candidates of PlayedHeads: the channels that a stream
+// player keeps open, and the channels that a start command has opened. Each loops PCM16 from the data's start, with its
+// timer running, by its SOUNDxCNT (ntdlib::ntr::SoundUnit::ControlOf) and its setup's loop. RecordSetup has already
+// dropped the setups at another rate than the target's.
+std::vector<PlayedHeads::Open> OpenChannels(ntr::Machine& machine, const std::map<uint32_t, ChannelSetup>& setups)
+{
+    const ntr::SoundUnit& sound = machine.Arm7().Sound();
+    std::vector<PlayedHeads::Open> open;
+    for (const auto& [channel, setup] : setups)
+    {
+        const auto index = static_cast<int>(channel);
+        const ntr::ChannelControl control = sound.ControlOf(index);
+        const ntr::SoundUnit::ChannelPlace place = sound.PlaceOf(index);
+        if (control.format != ntr::ChannelFormat::kPcm16 || control.repeat != ntr::ChannelRepeat::kLoop ||
+            setup.loop_start != 0 || !sound.Busy(index))
+        {
+            continue;
+        }
+
+        open.push_back({.channel = channel,
+                        .setup = setup,
+                        .position = place.position,
+                        .started = place.started,
+                        .level = {.volume = control.volume, .divider = control.divider}});
+    }
+
+    return open;
+}
+
+// A step of a stream mini's run on `machine` from the hook on, where the run finds the start by the heads that the
+// channels play (StreamTarget::played_head): for a stream player that keeps its channels open, at the first step, the
+// check that the player keeps at least as many channels open as the stream has (`hook_passed` records it), then the
+// heads that the open channels play (`played`). Once every head is played, fills `start` and `start_clock`
+// (PlayedHeads::Start) and returns true. Calls `fail` when a check fails.
+bool StepPlayedHeads(ntr::Machine& machine, const StreamTarget& target, PlayedHeads& played, ChannelStart& start,
+                     bool& hook_passed, uint64_t& start_clock, const std::function<void(std::string)>& fail)
+{
+    const std::vector<PlayedHeads::Open> open = OpenChannels(machine, start.setups);
+    if (target.channels_open && !hook_passed)
+    {
+        hook_passed = true;
+        if (open.size() < target.channels)
+        {
+            fail("the stream player keeps " + std::to_string(open.size()) + " of the stream's " +
+                 std::to_string(target.channels) + " channels open at the hook");
+            return false;
+        }
+    }
+    if (!played.Add(machine.MainMemory(), open, machine.Clock()))
+    {
+        return false;
+    }
+
+    std::variant<uint64_t, std::string> result = played.Start(open, start);
+    if (const std::string* error = std::get_if<std::string>(&result))
+    {
+        fail(*error);
+        return false;
+    }
+    start_clock = std::get<uint64_t>(result);
+    start.silence_ends = target.channels_open;
+
+    return true;
+}
+
 } // namespace
+
+void SetHeadsFromSamples(StreamSegment& segment, std::span<const std::vector<int16_t>> channels, int16_t silence)
+{
+    const auto sounds = [silence](int16_t sample)
+    {
+        return sample != silence;
+    };
+
+    segment.heads.clear();
+    segment.head_offsets.clear();
+    for (const std::vector<int16_t>& samples : channels)
+    {
+        const auto found = static_cast<std::size_t>(std::ranges::find_if(samples, sounds) - samples.begin());
+        const std::size_t first = found < samples.size() ? found : 0;
+        std::vector<uint8_t> head;
+        for (std::size_t i = first; i < std::min(samples.size(), first + kStreamHeadSamples); i++)
+        {
+            xsflib::AppendLe16(head, static_cast<uint16_t>(samples[i]));
+        }
+        segment.heads.push_back(head);
+        segment.heads.push_back(std::move(head));
+        segment.head_offsets.insert(segment.head_offsets.end(), 2, static_cast<uint32_t>(first));
+    }
+}
+
+std::set<uint32_t> HeadChannelsAt(std::span<const uint8_t> memory, const ChannelSetup& setup,
+                                  const std::vector<std::vector<uint8_t>>& heads, std::span<const uint32_t> offsets)
+{
+    std::set<uint32_t> channels;
+    for (std::size_t i = 0; i < heads.size(); i++)
+    {
+        const uint64_t offset = uint64_t{kPcm16Bytes} * HeadOffset(offsets, i);
+        const auto place = setup.bytes == 0 ? 0 : static_cast<uint32_t>(offset % setup.bytes);
+        if (RingContains(memory, setup, place, heads[i]))
+        {
+            channels.insert(static_cast<uint32_t>(i / 2));
+        }
+    }
+
+    return channels;
+}
+
+bool StreamMayEnd(const StreamTarget& target, uint64_t start_clock, uint32_t timer, uint64_t clock)
+{
+    // A sample lasts two ticks of the system's clock for each tick of the channel's timer.
+    const uint64_t samples_clocks = 2 * uint64_t{timer} * target.samples;
+
+    return !target.loop && clock >= start_clock + samples_clocks;
+}
+
+const StreamSegment& FirstSegment(const StreamTarget& target)
+{
+    return target.segments.at(target.order.empty() ? 0 : target.order.front());
+}
+
+OrderSamples SamplesOf(std::span<const StreamSegment> segments, std::span<const uint32_t> order)
+{
+    OrderSamples samples;
+    for (const uint32_t segment : order)
+    {
+        samples.before.push_back(samples.total);
+        samples.total += segments[segment].samples;
+    }
+
+    return samples;
+}
+
+void SetChain(StreamTarget& target, std::vector<uint32_t> order, std::optional<std::size_t> loop_entry)
+{
+    const OrderSamples samples = SamplesOf(target.segments, order);
+    target.order = std::move(order);
+    target.loop_entry = loop_entry;
+    target.samples = static_cast<uint32_t>(samples.total);
+    target.loop_start = loop_entry ? static_cast<uint32_t>(samples.before.at(*loop_entry)) : 0;
+    target.loop = loop_entry.has_value();
+}
+
+std::optional<std::string> TargetError(const StreamTarget& target)
+{
+    if (target.segments.empty())
+    {
+        return "the stream has no file";
+    }
+    if (target.order.empty())
+    {
+        return target.segments.size() == 1 ? std::nullopt
+                                           : std::optional<std::string>("the stream's files have no order of play");
+    }
+
+    if (std::ranges::any_of(target.order, [&target](uint32_t segment) { return segment >= target.segments.size(); }) ||
+        (target.loop_entry && *target.loop_entry >= target.order.size()))
+    {
+        return "the chain's order names a segment or an entry that it doesn't have";
+    }
+    const OrderSamples samples = SamplesOf(target.segments, target.order);
+    if (target.samples != samples.total || target.loop != target.loop_entry.has_value() ||
+        target.loop_start != (target.loop_entry ? samples.before[*target.loop_entry] : 0))
+    {
+        return "the chain's samples and loop aren't those of its order (SetChain)";
+    }
+    if (!target.played_head)
+    {
+        return "a chain's joins are found only by the heads that its channels play";
+    }
+
+    std::set<double> rates;
+    for (const uint32_t segment : target.order)
+    {
+        const StreamSegment& file = target.segments[segment];
+        if (file.heads.size() != 2 * std::size_t{target.channels})
+        {
+            return "segment " + std::to_string(segment) + " of the chain has " + std::to_string(file.heads.size() / 2) +
+                   " channels, and the stream has " + std::to_string(target.channels);
+        }
+        if (file.rate)
+        {
+            rates.insert(*file.rate);
+        }
+    }
+    if (rates.size() > 1)
+    {
+        return "the chain's segments play at " + std::to_string(rates.size()) +
+               " rates: a chain at several rates isn't supported";
+    }
+
+    return std::nullopt;
+}
+
+ChainJoins::ChainJoins(const StreamTarget& target, const ChannelStart& start, uint64_t start_clock)
+    : segments_(target.segments),
+      hardware_(start.hardware),
+      sample_clocks_(2 * uint64_t{start.timer}),
+      start_clock_(start_clock)
+{
+    const auto window = static_cast<uint64_t>(kJoinWindowMs * ntr::kSystemClockHz / 1000.0);
+    const auto add = [&](std::size_t entry, uint64_t before)
+    {
+        const StreamSegment& segment = segments_.at(target.order.at(entry));
+        uint64_t first = UINT64_MAX;
+        uint64_t last = 0;
+        for (std::size_t head = 0; head < segment.heads.size(); head++)
+        {
+            const uint64_t offset = HeadOffset(segment.head_offsets, head);
+            first = std::min(first, offset);
+            last = std::max(last, offset);
+        }
+        first = first == UINT64_MAX ? 0 : first;
+
+        // The place of each head's first sample: the stream's start, the samples before the entry and the head's
+        // offset.
+        const uint64_t earliest = start_clock_ + sample_clocks_ * (before + first);
+        joins_.push_back({.entry = entry,
+                          .segment = target.order[entry],
+                          .before = before,
+                          .window_start = earliest > window ? earliest - window : 0,
+                          .window_end = start_clock_ + sample_clocks_ * (before + last) + window});
+    };
+
+    const OrderSamples samples = SamplesOf(segments_, target.order);
+    for (std::size_t entry = 1; entry < target.order.size(); entry++)
+    {
+        add(entry, samples.before[entry]);
+    }
+    if (target.loop_entry)
+    {
+        add(*target.loop_entry, samples.total);
+    }
+}
+
+uint64_t ChainJoins::End() const
+{
+    // Past the window of the last join, by more than a step of the run in the window.
+    return joins_.empty() ? start_clock_ : joins_.back().window_end + 2 * kSampleStep;
+}
+
+std::optional<uint64_t> ChainJoins::WindowStart() const
+{
+    return next_ < joins_.size() ? std::optional<uint64_t>(joins_[next_].window_start) : std::nullopt;
+}
+
+std::optional<std::string> ChainJoins::Add(std::span<const uint8_t> memory, std::span<const PlayedHeads::Open> open,
+                                           uint64_t clock)
+{
+    if (next_ >= joins_.size() || clock < joins_[next_].window_start)
+    {
+        return std::nullopt;
+    }
+
+    // The heads of the join's segment, placed after the samples of the stream before it: a head played at its place
+    // gives the stream's start.
+    const Join& join = joins_[next_];
+    const std::string name =
+        "the chain's entry " + std::to_string(join.entry) + " (segment " + std::to_string(join.segment) + ")";
+    if (!played_)
+    {
+        const StreamSegment& segment = segments_[join.segment];
+        std::vector<uint32_t> offsets;
+        for (std::size_t head = 0; head < segment.heads.size(); head++)
+        {
+            offsets.push_back(static_cast<uint32_t>(join.before + HeadOffset(segment.head_offsets, head)));
+        }
+        played_.emplace(segment.heads, std::move(offsets));
+    }
+
+    if (!played_->Add(memory, open, clock))
+    {
+        if (clock > join.window_end)
+        {
+            return name + " doesn't play within " + std::to_string(static_cast<int>(kJoinWindowMs)) +
+                   " ms of its place, " + std::to_string(join.before) + " samples after the stream's start";
+        }
+        return std::nullopt;
+    }
+
+    ChannelStart joined;
+    const std::variant<uint64_t, std::string> result = played_->Start(open, joined);
+    played_.reset();
+    if (const std::string* error = std::get_if<std::string>(&result))
+    {
+        return name + ": " + *error;
+    }
+    if (joined.hardware != hardware_)
+    {
+        return name + " plays on other channels than the stream's start";
+    }
+
+    // The join's place, within one output sample.
+    const uint64_t joined_clock = std::get<uint64_t>(result);
+    const uint64_t off = joined_clock > start_clock_ ? joined_clock - start_clock_ : start_clock_ - joined_clock;
+    if (off > kSampleStep)
+    {
+        const double samples = static_cast<double>(off) / static_cast<double>(sample_clocks_);
+        return name + " plays " + std::to_string(static_cast<long long>(std::lround(samples))) + " samples " +
+               (joined_clock > start_clock_ ? "after" : "before") + " its place";
+    }
+
+    next_++;
+    return std::nullopt;
+}
+
+PlayedHeads::PlayedHeads(std::vector<std::vector<uint8_t>> heads, std::vector<uint32_t> offsets)
+    : heads_(std::move(heads)), offsets_(std::move(offsets))
+{
+}
+
+bool PlayedHeads::Add(std::span<const uint8_t> memory, std::span<const Open> open, uint64_t clock)
+{
+    // The samples that a channel can pass between two calls: one output sample plays at most this many at the rates of
+    // the hardware's timers.
+    constexpr uint32_t kMostPassed = 4;
+
+    std::map<uint32_t, uint32_t> positions;
+    for (const Open& channel : open)
+    {
+        if (!channel.started)
+        {
+            continue;
+        }
+
+        positions[channel.channel] = channel.position;
+        const uint32_t samples = channel.setup.bytes / kPcm16Bytes;
+        if (channel.level.volume == 0 || samples == 0)
+        {
+            continue;
+        }
+
+        // The samples that the channel has played since the last call, up to its position, wrapping around its loop.
+        const auto last = positions_.find(channel.channel);
+        uint32_t passed = 1;
+        if (last != positions_.end() && last->second < samples && channel.position < samples)
+        {
+            passed = std::clamp<uint32_t>((channel.position + samples - last->second) % samples, 1, kMostPassed);
+        }
+
+        for (uint32_t back = 0; back < passed; back++)
+        {
+            const uint32_t sample = (channel.position + samples - back) % samples;
+            for (std::size_t head = 0; head < heads_.size(); head++)
+            {
+                if (heads_[head].empty() || plays_.contains({channel.channel, head}) ||
+                    !RingContains(memory, channel.setup, kPcm16Bytes * sample, heads_[head]))
+                {
+                    continue;
+                }
+
+                // The head's first sample played `back` samples ago, and the stream's first sample the head's offset
+                // before that. A sample lasts two ticks of the system's clock for each tick of the channel's timer.
+                const uint64_t sample_clocks = 2 * uint64_t{channel.setup.timer};
+                const uint64_t before = sample_clocks * (back + HeadOffset(offsets_, head));
+                plays_[{channel.channel, head}] = {.stream_channel = static_cast<uint32_t>(head / 2),
+                                                   .start_clock = clock > before ? clock - before : 0};
+            }
+        }
+    }
+    positions_ = std::move(positions);
+
+    // Every channel of the stream with a head must be played.
+    std::set<uint32_t> played;
+    for (const auto& [key, play] : plays_)
+    {
+        played.insert(play.stream_channel);
+    }
+    for (std::size_t head = 0; head < heads_.size(); head++)
+    {
+        if (!heads_[head].empty() && !played.contains(static_cast<uint32_t>(head / 2)))
+        {
+            return false;
+        }
+    }
+
+    return !plays_.empty();
+}
+
+bool PlayedHeads::Any() const
+{
+    return !plays_.empty();
+}
+
+void PlayedHeads::Hold(std::span<const ntr::snd::Command> commands)
+{
+    if (Any())
+    {
+        held_.insert(held_.end(), commands.begin(), commands.end());
+    }
+}
+
+std::span<const ntr::snd::Command> PlayedHeads::Held() const
+{
+    return held_;
+}
+
+std::variant<uint64_t, std::string> PlayedHeads::Start(std::span<const Open> open, ChannelStart& start) const
+{
+    // The stream's channels with heads, and the open channels that played them.
+    std::set<uint32_t> head_channels;
+    for (std::size_t head = 0; head < heads_.size(); head++)
+    {
+        if (!heads_[head].empty())
+        {
+            head_channels.insert(static_cast<uint32_t>(head / 2));
+        }
+    }
+    std::set<uint32_t> hardware;
+    uint64_t first = UINT64_MAX;
+    uint64_t last = 0;
+    for (const auto& [key, play] : plays_)
+    {
+        hardware.insert(key.first);
+        first = std::min(first, play.start_clock);
+        last = std::max(last, play.start_clock);
+    }
+
+    // The stream's channels must still be open, on as many buffers as the stream has channels with heads, at one timer
+    // and one level. Every other open channel must be silent.
+    std::set<uint32_t> buffers;
+    std::set<uint32_t> timers;
+    std::set<std::pair<uint32_t, uint32_t>> levels;
+    std::set<uint32_t> others;
+    for (const Open& channel : open)
+    {
+        if (!hardware.contains(channel.channel))
+        {
+            if (channel.level.volume != 0)
+            {
+                return "another channel of the stream player sounds at the stream's start";
+            }
+            others.insert(channel.channel);
+            continue;
+        }
+
+        buffers.insert(channel.setup.data);
+        timers.insert(channel.setup.timer);
+        levels.insert({channel.level.volume, channel.level.divider});
+    }
+    const auto closed = [&open](uint32_t channel)
+    {
+        return std::ranges::none_of(open, [channel](const Open& o) { return o.channel == channel; });
+    };
+    if (std::ranges::any_of(hardware, closed))
+    {
+        return "one of the stream's channels closes before the stream's start";
+    }
+    if (buffers.size() != head_channels.size())
+    {
+        return "the stream's channels play " + std::to_string(buffers.size()) + " buffers, and the stream has " +
+               std::to_string(head_channels.size()) + " channels";
+    }
+    if (timers.size() != 1 || *timers.begin() == 0)
+    {
+        return "the stream's channels play at different rates";
+    }
+    if (levels.size() != 1)
+    {
+        return "the stream's channels play at different levels";
+    }
+    if (last - first > 2 * uint64_t{*timers.begin()})
+    {
+        return "the stream's channels start more than a sample apart";
+    }
+
+    start.started = true;
+    start.hardware = std::move(hardware);
+    start.timer = *timers.begin();
+    start.rate = kTimerClockHz / start.timer;
+    start.level = ChannelLevel{.volume = levels.begin()->first, .divider = levels.begin()->second};
+    start.others = std::move(others);
+
+    return first;
+}
 
 std::size_t ReadCommands(const ntr::snd::CommandList& list, std::span<const uint8_t> memory,
                          const std::vector<std::vector<uint8_t>>& heads, uint32_t channels, ChannelStart& start,
@@ -249,23 +773,7 @@ std::size_t ReadCommands(const ntr::snd::CommandList& list, std::span<const uint
         const ntr::snd::Command& command = list[i];
         if (command.id == CommandId::kSetUpPcmChannel)
         {
-            // The loop's start and its length count words of 4 bytes. A setup at another rate than the target's plays
-            // something else.
-            const ntr::snd::PcmChannelSetup setup = ntr::snd::ReadPcmChannelSetup(command);
-            const auto channel = static_cast<uint32_t>(setup.channel);
-            if (rate && !AtRate(static_cast<uint32_t>(setup.timer), *rate))
-            {
-                start.setups.erase(channel);
-                continue;
-            }
-
-            start.setups[channel] = {
-                .data = setup.data,
-                .bytes = 4 * (static_cast<uint32_t>(setup.loop_start) + static_cast<uint32_t>(setup.loop_length)),
-                .timer = static_cast<uint32_t>(setup.timer),
-                .format = static_cast<uint32_t>(setup.format),
-                .loops = setup.loop == 1,
-                .loop_start = static_cast<uint32_t>(setup.loop_start)};
+            RecordSetup(command, start.setups, rate);
             continue;
         }
 
@@ -286,7 +794,7 @@ std::size_t ReadCommands(const ntr::snd::CommandList& list, std::span<const uint
                 buffers.try_emplace(setup.data, static_cast<uint32_t>(buffers.size()));
             }
             const std::set<uint32_t> plays =
-                heads_after_start ? std::set<uint32_t>{buffers[setup.data]} : ChannelsAt(memory, setup, heads);
+                heads_after_start ? std::set<uint32_t>{buffers[setup.data]} : HeadChannelsAt(memory, setup, heads);
             if ((command.args[0] & (1u << channel)) != 0 && !plays.empty())
             {
                 played.insert(plays.begin(), plays.end());
@@ -505,6 +1013,31 @@ std::optional<uint32_t> ArchiveFileOffset(std::span<const uint8_t> image, uint32
     }
 }
 
+StreamSegment ArchiveStreamSegment(const ntr::Rom& rom, uint32_t archive_file, const sdat::Archive& archive,
+                                   uint32_t file, const sdat::Stream& stream, bool played_head)
+{
+    StreamSegment segment;
+    segment.file_start = rom.Files().at(archive_file).start + archive.files[file].offset;
+    segment.file_end = segment.file_start + archive.files[file].size;
+    segment.samples = stream.samples;
+    if (!played_head)
+    {
+        segment.heads = StreamHeads(stream);
+        return segment;
+    }
+
+    // The stream player writes silence as 0.
+    std::vector<std::vector<int16_t>> channels;
+    for (uint32_t channel = 0; channel < stream.channels; channel++)
+    {
+        channels.push_back(StreamPlayerSamples(stream, channel));
+    }
+    SetHeadsFromSamples(segment, channels, 0);
+    segment.rate = stream.sample_rate;
+
+    return segment;
+}
+
 StreamTarget ArchiveStreamTarget(const ntr::Rom& rom, uint32_t archive_file, uint32_t stream,
                                  const std::set<uint32_t>& reserved)
 {
@@ -514,9 +1047,7 @@ StreamTarget ArchiveStreamTarget(const ntr::Rom& rom, uint32_t archive_file, uin
     StreamTarget target;
     target.left_out = reserved;
     target.left_out.erase(file);
-    target.file_start = rom.Files().at(archive_file).start + archive.files[file].offset;
-    target.file_end = target.file_start + archive.files[file].size;
-    target.heads = StreamHeads(parsed);
+    target.segments.push_back(ArchiveStreamSegment(rom, archive_file, archive, file, parsed, false));
     target.channels = parsed.channels;
     target.samples = parsed.samples;
     target.loop_start = parsed.loop_start;
@@ -542,6 +1073,13 @@ StreamRun RunStreamMini(std::span<const uint8_t> image, uint64_t hook_clock, con
                         const ntr::BackupMemory& backup, const CardReadCheck& check)
 {
     StreamRun run;
+    if (const std::optional<std::string> error = TargetError(target))
+    {
+        run.error = error;
+        return run;
+    }
+
+    const StreamSegment& first = FirstSegment(target);
     const ntr::Rom rom = ntr::Rom::Parse(image);
     const auto machine = std::make_unique<ntr::Machine>(rom, backup);
     const std::span<uint8_t> memory = machine->MainMemory();
@@ -556,7 +1094,7 @@ StreamRun RunStreamMini(std::span<const uint8_t> image, uint64_t hook_clock, con
     // After the hook, each card read must reach a range that the set keeps. The reads of the stream's file show the
     // refills of the buffers.
     check(*machine, fail);
-    StreamFileReads reads(target.file_start, target.file_end);
+    StreamFileReads reads(first.file_start, first.file_end);
     ChannelStart start;
     machine->on_card_read = [guard = std::move(machine->on_card_read), &reads, &start](uint32_t address, uint32_t bytes)
     {
@@ -564,23 +1102,53 @@ StreamRun RunStreamMini(std::span<const uint8_t> image, uint64_t hook_clock, con
         reads.Add(address, bytes, start.started);
     };
 
+    // Where the run finds the start by the heads that the channels play: the heads, with the commands from the first
+    // played head on, and the start's clock. A chain's joins are followed on the boot with no backup memory alone.
+    PlayedHeads played(first.heads, first.head_offsets);
+    uint64_t start_clock = 0;
+    const bool follow_chain = !target.order.empty() && NoBackupMemory(backup);
+    std::optional<ChainJoins> joins;
+    const auto may_end = [&]
+    {
+        return StreamMayEnd(target, start_clock, start.timer, machine->Clock());
+    };
+
     // The lists of the driver's commands give the start of the stream's channels. The game must leave the stream alone
     // from the command after the start on, in the start list too. The stream player stops the channels of a stream
     // without a loop at its end.
     machine->on_fifo_word = [&](bool to_arm7, uint32_t word)
     {
-        const bool counts = to_arm7 && (!target.commands_after_hook || machine->Clock() >= hook_clock);
+        const bool from_boot = target.played_head || !target.commands_after_hook;
+        const bool counts = to_arm7 && (from_boot || machine->Clock() >= hook_clock);
         const std::optional<ntr::snd::CommandList> list = counts ? SoundCommands(memory, word) : std::nullopt;
         if (!list)
         {
             return;
         }
 
+        if (target.played_head && !start.started)
+        {
+            for (const ntr::snd::Command& command : *list)
+            {
+                if (command.id == CommandId::kSetUpPcmChannel)
+                {
+                    RecordSetup(command, start.setups, first.rate);
+                }
+            }
+            played.Hold(*list);
+            return;
+        }
+        if (target.played_head)
+        {
+            ReadCommandsAfterStart(*list, start, may_end(), fail);
+            return;
+        }
+
         std::span<const ntr::snd::Command> after_start = *list;
         if (!start.started)
         {
-            after_start = after_start.subspan(ReadCommands(*list, memory, target.heads, target.channels, start, fail,
-                                                           target.rate, target.heads_after_start));
+            after_start = after_start.subspan(ReadCommands(*list, memory, first.heads, target.channels, start, fail,
+                                                           first.rate, target.heads_after_start));
             if (start.started && target.loop_in_setup)
             {
                 CheckSetupLoops(start, target, fail);
@@ -607,14 +1175,47 @@ StreamRun RunStreamMini(std::span<const uint8_t> image, uint64_t hook_clock, con
     // a head, and the stream's channels of those heads.
     std::set<uint32_t> filled;
     std::set<uint32_t> filled_channels;
+    bool hook_passed = false;
     while (!run.error && machine->Clock() < end)
     {
-        const uint64_t step = machine->Clock() >= hook_clock && !sounding ? kSampleStep : kRunStep;
+        const bool after_hook = machine->Clock() >= hook_clock;
+        const std::optional<uint64_t> window = joins ? joins->WindowStart() : std::nullopt;
+        const bool in_window = window && machine->Clock() >= *window;
+        const uint64_t step = (after_hook && !sounding) || in_window ? kSampleStep : kRunStep;
         const bool playing = sounding;
-        machine->Run(std::min(end, machine->Clock() + step), out);
+        uint64_t until = std::min(end, machine->Clock() + step);
+        if (target.played_head && !after_hook)
+        {
+            until = std::min(until, hook_clock);
+        }
+        machine->Run(until, out);
+        if (joins && joins->WindowStart() && machine->Clock() >= *joins->WindowStart())
+        {
+            if (const std::optional<std::string> error =
+                    joins->Add(memory, OpenChannels(*machine, start.setups), machine->Clock()))
+            {
+                fail(*error);
+            }
+        }
+        if (target.played_head && !sounding && machine->Clock() >= hook_clock)
+        {
+            sounding = StepPlayedHeads(*machine, target, played, start, hook_passed, start_clock, fail);
+            if (sounding)
+            {
+                run.start_ms = ClockMs(start_clock);
+                end = machine->Clock() + static_cast<uint64_t>(kMiniPlaySeconds * ntr::kSystemClockHz);
+                ReadCommandsAfterStart(played.Held(), start, may_end(), fail);
+                if (follow_chain)
+                {
+                    joins.emplace(target, start, start_clock);
+                    end = std::max(end, joins->End());
+                }
+            }
+        }
         for (const uint32_t channel : target.heads_after_start ? start.hardware : std::set<uint32_t>{})
         {
-            const std::set<uint32_t> plays = ChannelsAt(memory, start.setups.at(channel), target.heads);
+            const std::set<uint32_t> plays =
+                HeadChannelsAt(memory, start.setups.at(channel), first.heads, first.head_offsets);
             if (!plays.empty())
             {
                 filled.insert(channel);
@@ -626,17 +1227,22 @@ StreamRun RunStreamMini(std::span<const uint8_t> image, uint64_t hook_clock, con
             watch.Add(out);
         }
         out.clear();
-        if (start.started && !sounding && std::ranges::any_of(start.hardware, sounds))
+        if (!target.played_head && start.started && !sounding && std::ranges::any_of(start.hardware, sounds))
         {
             sounding = true;
-            run.start_ms = static_cast<double>(machine->Clock()) * 1000.0 / ntr::kSystemClockHz;
+            run.start_ms = ClockMs(machine->Clock());
             end = machine->Clock() + static_cast<uint64_t>(kMiniPlaySeconds * ntr::kSystemClockHz);
         }
     }
 
     run.rate = start.rate;
     run.sounded = watch.Sounded();
-    if (!sounding)
+    if (!sounding && target.played_head)
+    {
+        fail("no channel of the stream player plays the stream's samples within " +
+             std::to_string(static_cast<int>(seconds)) + " s of the boot");
+    }
+    else if (!sounding)
     {
         fail("the stream's channels don't sound within " + std::to_string(static_cast<int>(seconds)) +
              " s of the boot");
@@ -644,6 +1250,10 @@ StreamRun RunStreamMini(std::span<const uint8_t> image, uint64_t hook_clock, con
     else if (target.heads_after_start && (filled != start.hardware || filled_channels.size() != target.channels))
     {
         fail("the stream's channels don't play the stream: their buffers never start with the stream's samples");
+    }
+    else if (joins && joins->WindowStart())
+    {
+        fail("the run ends before the chain's last join");
     }
     else if (!reads.Refilled())
     {

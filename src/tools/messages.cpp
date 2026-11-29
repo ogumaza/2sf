@@ -17,6 +17,11 @@ int Refuse(const std::string& input, const std::string& why)
     return 1;
 }
 
+int RefuseGame(const std::string& input, const std::string& why)
+{
+    return Refuse(input, "2sfrip can't rip this game: " + why);
+}
+
 std::string CountOf(std::size_t count, std::string_view one, std::string_view many)
 {
     return std::to_string(count) + " " + std::string(count == 1 ? one : many);

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 
 cmake_minimum_required(VERSION 3.20)
-project(twosf VERSION 0.3.0 LANGUAGES C CXX)
+project(twosf VERSION 0.4.0 LANGUAGES C CXX)
 
 # xsflib is a library for players and rippers of the PSF family. It's a submodule. Its XsflibProject.cmake sets what a
 # project built on it starts with: C++20, a release build by default, the static C runtime, the options that keep the
@@ -66,8 +66,9 @@ if (XMPLAY_SDK_DIR AND WIN32)
 endif()
 
 # The ripper's parts: the games' profiles, the stubs, the libraries' images, the files of a set, the time to a song's
-# first tick, an SDAT game's streams, the runs of an SDAT game's minis on ntdlib's model of the DS, and the times of a
-# mini in the render of 2sf's player. The files' names come from seqlib's SafeFileName.
+# first tick, an SDAT game's streams, the runs of an SDAT game's minis on ntdlib's model of the DS, the start of a
+# Krawall game's piece, and the times of a mini in the render of 2sf's player. The files' names come from seqlib's
+# SafeFileName.
 add_library(twosf_rip STATIC
     src/rip/arm_code.cpp
     src/rip/arm_code.h
@@ -79,6 +80,8 @@ add_library(twosf_rip STATIC
     src/rip/game_start_table.h
     src/rip/game_streams.cpp
     src/rip/game_streams.h
+    src/rip/krawall_set.cpp
+    src/rip/krawall_set.h
     src/rip/library_name.cpp
     src/rip/library_name.h
     src/rip/mini_render.cpp
@@ -101,14 +104,15 @@ add_library(twosf_rip STATIC
 target_include_directories(twosf_rip PUBLIC src)
 target_link_libraries(twosf_rip PUBLIC twosf_format twosf_player ntdlib::ntr ntdlib::ntr_machine
                       ntdlib::arm_assembler ntdlib::universomo ntdlib::ntr_sound_routines ntdlib::ntr_rip
-                      ntdlib::dse_lengths ntdlib::dse_rip ntdlib::spd PRIVATE seqlib::seqlib xsflib::zlib)
+                      ntdlib::dse_lengths ntdlib::dse_rip ntdlib::spd ntdlib::krawall_ntr ntdlib::nspace
+                      PRIVATE seqlib::seqlib xsflib::zlib)
 target_compile_options(twosf_rip PRIVATE ${TWOSF_WARNINGS})
 
 # 2sfrip rips a game's music into a 2SF set. On Windows, its code page is UTF-8.
 add_executable(2sfrip src/tools/2sfrip.cpp src/tools/dse_rip.cpp src/tools/dse_rip.h src/tools/hook_library.cpp
-               src/tools/hook_library.h src/tools/messages.cpp src/tools/messages.h src/tools/sdat_rip.cpp
-               src/tools/sdat_rip.h src/tools/set_files.cpp src/tools/set_files.h src/tools/spd_rip.cpp
-               src/tools/spd_rip.h)
+               src/tools/hook_library.h src/tools/krawall_rip.cpp src/tools/krawall_rip.h src/tools/messages.cpp
+               src/tools/messages.h src/tools/sdat_rip.cpp src/tools/sdat_rip.h src/tools/set_files.cpp
+               src/tools/set_files.h src/tools/spd_rip.cpp src/tools/spd_rip.h)
 target_include_directories(2sfrip PRIVATE src)
 # xsflib::rip comes through ntdlib::ntr_rip. A second mention makes ld warn of a duplicate library.
 target_link_libraries(2sfrip PRIVATE twosf_rip ntdlib::ntr_profiles xsflib::console)
@@ -136,6 +140,7 @@ if (TWOSF_TESTS)
     xsflib_add_project_test(twosf dse_set twosf_rip)
     xsflib_add_project_test(twosf dse_stub twosf_rip)
     xsflib_add_project_test(twosf spd_set twosf_rip)
+    xsflib_add_project_test(twosf krawall_set twosf_rip)
     xsflib_add_project_test(twosf stream_set twosf_rip)
     xsflib_add_project_test(twosf sadl twosf_rip)
     xsflib_add_project_test(twosf game_streams twosf_rip)

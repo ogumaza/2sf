@@ -191,13 +191,19 @@ std::vector<std::vector<int16_t>> DecodeSadl(std::span<const uint8_t> file, cons
     return channels;
 }
 
+int16_t SadlSilence(const SadlHeader& header, SadlBuild build)
+{
+    constexpr int16_t kLaterSilence = 32;
+
+    return build == SadlBuild::kLater && header.coding == kCodingFull ? kLaterSilence : 0;
+}
+
 bool SadlAudible(std::span<const uint8_t> file, const SadlHeader& header, SadlBuild build)
 {
     const uint32_t frames = SadlSamples(header) / (kFrameSamples * SadlUpsampling(header));
     const std::vector<std::vector<int16_t>> channels = DecodeSadl(file, header, frames, build);
 
-    // The later build adds 32 to each sample at the full rate: silence decodes to 32.
-    const int32_t rest = build == SadlBuild::kLater && header.coding == kCodingFull ? 32 : 0;
+    const int32_t rest = SadlSilence(header, build);
     const auto sounds = [rest](int16_t sample)
     {
         return std::abs(sample - rest) > xsflib::kSilenceLevel;

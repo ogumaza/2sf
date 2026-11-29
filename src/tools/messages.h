@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 // The messages that 2sfrip's rips of every driver print: a refusal, a count with its noun, and the minis that fail
-// their runs.
+// their runs. RunMiniJobs runs the minis and prints those that fail.
 
 #pragma once
 
@@ -11,11 +11,16 @@
 #include <string_view>
 #include <vector>
 
+#include "xsflib/cli/length_analysis.h"
+
 namespace twosf::tools
 {
 
 // Prints the error "error: <input>: <why>". Returns 1, the exit code of a rip that fails.
 int Refuse(const std::string& input, const std::string& why);
+
+// Prints the error "error: <input>: 2sfrip can't rip this game: <why>". Returns 1.
+int RefuseGame(const std::string& input, const std::string& why);
 
 // `count` and the noun for it, for a message: `one` for a count of 1 and `many` for any other, such as "1 file" or
 // "3 files".
@@ -37,6 +42,18 @@ std::size_t ReportFailures(const std::vector<Job>& jobs)
     }
 
     return failed;
+}
+
+// Runs `analyze` on each of `jobs` on `threads` threads, as xsflib::cli::AnalyzeLengths does, with the progress line
+// "ran". Then prints the error of each job that has one (ReportFailures). Returns the number of jobs with an error.
+template <typename Job, typename Analyze>
+std::size_t RunMiniJobs(std::vector<Job>& jobs, unsigned threads, const Analyze& analyze)
+{
+    xsflib::cli::AnalysisSettings analysis;
+    analysis.progress = "ran";
+    xsflib::cli::AnalyzeLengths(jobs, threads, analyze, analysis);
+
+    return ReportFailures(jobs);
 }
 
 } // namespace twosf::tools
