@@ -73,6 +73,7 @@
 #include "ntdlib/dse/sets.h"
 #include "ntdlib/ntr/machine.h"
 #include "ntdlib/ntr/rom.h"
+#include "xsflib/known_bugs.h"
 
 #include "rip/arm_code.h"
 #include "rip/boots.h"
@@ -562,6 +563,9 @@ struct DseSet
     std::vector<uint8_t> image;
     uint32_t start_word = 0;
     uint32_t stub = 0; // the offset in the image of the stub's first byte
+
+    // The known bugs whose fix the set's code plays (MakeDseSet), each once.
+    std::vector<xsflib::KnownBug> fixed_bugs;
 };
 
 // Throws std::runtime_error when `stub` doesn't fit between the hook and the end of its code, or between `code.stub`
@@ -569,9 +573,10 @@ struct DseSet
 void CheckDseStubPlace(const DseCode& code, const DseStub& stub);
 
 // Throws std::runtime_error when the stub doesn't fit its place (CheckDseStubPlace), or when `files` doesn't contain
-// the file of the hook's overlay.
+// the file of the hook's overlay. The set's code plays the fix of each known bug of DSE's driver that `bugs` doesn't
+// play, where ntdlib has the change of the game's code for it (ntdlib::dse::CodeFixesOf).
 DseSet MakeDseSet(const ntdlib::ntr::Rom& rom, const DseCode& code, const DseStub& stub,
-                  const std::map<uint32_t, std::vector<uint8_t>>& files);
+                  const std::map<uint32_t, std::vector<uint8_t>>& files, xsflib::KnownBugs bugs = {});
 
 // The bytes of a mini's block for `start` in a library whose stub starts `library`: the number, then the word 1 for a
 // short piece or 0 for music where the library's song is a short piece or the level or the change differs, then the

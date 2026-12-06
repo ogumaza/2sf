@@ -450,7 +450,7 @@ void TestLeftOutUnstarted()
 // A command on player 0 that mutes the tracks `tracks`, and one that sets the tempo's ratio.
 ntdlib::ntr::snd::Command Mute(uint32_t tracks)
 {
-    return {.id = ntdlib::ntr::snd::CommandId::kMuteTrack, .args = {0, tracks, 1, 0}};
+    return {.id = ntdlib::ntr::snd::CommandId::kMuteTrack, .args = {0, tracks, ntdlib::ntr::snd::kMuteNoStop, 0}};
 }
 
 ntdlib::ntr::snd::Command Tempo(uint32_t ratio)

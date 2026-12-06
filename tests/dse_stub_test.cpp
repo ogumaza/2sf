@@ -21,6 +21,7 @@
 #include "ntdlib/ntr/rom.h"
 #include "ntdlib/testing/nds_files.h"
 #include "xsflib/bytes.h"
+#include "xsflib/known_bugs.h"
 #include "xsflib/testing/check.h"
 
 #include "backup_image.h"
@@ -768,6 +769,52 @@ void TestLoaderStub()
 
 } // namespace
 
+// --fix-driver-bugs: MakeDseSet writes the fixed words of ntdlib's change of code for each known bug that the setting
+// doesn't play, where the game's code contains the original words (ntdlib::dse::CodeFixesOf), and lists the bug. Here
+// the ARM9 binary contains the five words of Explorers of Sky's TakeVoice that the fix of DSE's key-group overflow
+// changes. The default set keeps them, and lists no fix.
+void TestKnownBugFix()
+{
+    constexpr std::array<std::pair<uint32_t, uint32_t>, 5> kOriginal = {{{0x02074688, 0xE1A0E004},
+                                                                         {0x020746F0, 0xE59F1080},
+                                                                         {0x020746F4, 0xE3A00F57},
+                                                                         {0x020746F8, 0xE026109E},
+                                                                         {0x020746FC, 0xE1A00006}}};
+    constexpr std::array<uint32_t, 5> kFixed = {0xE284E001, 0xE15E0004, 0xCA000003, 0xE1A0200E, 0xEA000015};
+    std::vector<uint8_t> arm9(0x75000, 0);
+    for (const auto& [address, word] : kOriginal)
+    {
+        xsflib::StoreLe32(&arm9[address - kBase], word);
+    }
+    const std::vector<uint8_t> image = twosf::testing::ImageWithArm9(arm9);
+    const ntdlib::ntr::Rom rom = ntdlib::ntr::Rom::Parse(image);
+    const DseCode code = ThumbTestCode(false);
+    const twosf::rip::DseStub stub = twosf::rip::BuildDseStub(code, DseStart{.number = 1});
+    const auto words_of = [&](xsflib::KnownBugs bugs)
+    {
+        const twosf::rip::DseSet set =
+            twosf::rip::MakeDseSet(rom, code, stub, twosf::rip::WholeFiles(rom, twosf::rip::EveryFile(rom)), bugs);
+        const ntdlib::ntr::LoadedCode set_code = ntdlib::ntr::Arm9Code(ntdlib::ntr::Rom::Parse(set.image));
+        std::array<uint32_t, 5> words = {};
+        for (std::size_t i = 0; i < kOriginal.size(); i++)
+        {
+            words[i] = ntdlib::ntr::WordAt(set_code, kOriginal[i].first).value_or(0);
+        }
+
+        return std::pair(words, set.fixed_bugs.size());
+    };
+
+    const auto [played, played_fixes] = words_of({});
+    const auto [fixed, fixes] = words_of(xsflib::KnownBugs(xsflib::KnownBugSetting::kFix, false));
+
+    for (std::size_t i = 0; i < kOriginal.size(); i++)
+    {
+        Check(played[i] == kOriginal[i].second, "the default set keeps the game's word");
+        Check(fixed[i] == kFixed[i], "the fixed set contains the fixed word");
+    }
+    Check(played_fixes == 0 && fixes == 1, "only the fixed set lists the fix");
+}
+
 int main()
 {
     TestStub();
@@ -776,6 +823,7 @@ int main()
     TestArmStubAway();
     TestOverlayHook();
     TestLoaderStub();
+    TestKnownBugFix();
 
     return xsflib::testing::Summary("dse_stub");
 }

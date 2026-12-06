@@ -16,6 +16,7 @@
 #include "ntdlib/arm/assembler.h"
 #include "ntdlib/arm/cpu.h"
 #include "ntdlib/dse/game_starts.h"
+#include "ntdlib/dse/known_bugs.h"
 #include "ntdlib/ntr/code.h"
 #include "ntdlib/ntr/compact_image.h"
 #include "ntdlib/ntr/machine.h"
@@ -2522,7 +2523,7 @@ void CheckDseStubPlace(const DseCode& code, const DseStub& stub)
 }
 
 DseSet MakeDseSet(const ntr::Rom& rom, const DseCode& code, const DseStub& stub,
-                  const std::map<uint32_t, std::vector<uint8_t>>& files)
+                  const std::map<uint32_t, std::vector<uint8_t>>& files, xsflib::KnownBugs bugs)
 {
     CheckDseStubPlace(code, stub);
     const std::vector<uint8_t> at_hook = code.stub != 0 ? JumpToStub(code) : stub.bytes;
@@ -2583,7 +2584,32 @@ DseSet MakeDseSet(const ntr::Rom& rom, const DseCode& code, const DseStub& stub,
         xsflib::StoreLe32(first_bgm, xsflib::LoadLe32(first_bgm) & ~kImmediateBits);
     }
 
+    // The fixes of the driver's known bugs that the set doesn't play.
     DseSet set;
+    if (bugs != xsflib::KnownBugs())
+    {
+        for (const ntdlib::dse::CodeFix& fix : ntdlib::dse::CodeFixesOf({.address = base, .bytes = parts.arm9}))
+        {
+            if (bugs.Plays(*fix.bug))
+            {
+                continue;
+            }
+
+            for (const ntr::GameWord& word : fix.fixed)
+            {
+                xsflib::StoreLe32(&parts.arm9[word.address - base], word.value);
+            }
+            const auto same = [&fix](const xsflib::KnownBug& bug)
+            {
+                return bug.id == fix.bug->id;
+            };
+            if (std::ranges::none_of(set.fixed_bugs, same))
+            {
+                set.fixed_bugs.push_back(*fix.bug);
+            }
+        }
+    }
+
     set.image = ntr::WriteCompactImage(rom, parts);
     if (overlay == nullptr)
     {

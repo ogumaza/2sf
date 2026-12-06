@@ -1348,7 +1348,7 @@ struct ProgramSet
 // file, and each of `effect_files` (StreamJobs), at its size, with zeros where no boot reads it. Returns nothing, with
 // `error` set, when the program can't be ripped.
 std::optional<ProgramSet> RipProgram(const Program& program, dse::Build build, const xsflib::cli::RipOptions& o,
-                                     std::vector<Job> jobs, std::vector<StreamJob> streams,
+                                     xsflib::KnownBugs bugs, std::vector<Job> jobs, std::vector<StreamJob> streams,
                                      std::span<const uint32_t> effect_files, std::string& error)
 {
     const ntr::Rom& rom = *program.rom;
@@ -1384,7 +1384,7 @@ std::optional<ProgramSet> RipProgram(const Program& program, dse::Build build, c
     // read on the full image, from its hook on the boot with no backup memory.
     if (!song_files->read.empty())
     {
-        const rip::DseSet full = rip::MakeDseSet(rom, code, stub, rip::WholeFiles(rom, rip::EveryFile(rom)));
+        const rip::DseSet full = rip::MakeDseSet(rom, code, stub, rip::WholeFiles(rom, rip::EveryFile(rom)), bugs);
         const ntr::BackupMemory none;
         const rip::HookBoot game = rip::RunOnBoot(none, [&] { return rip::BootTo(rom, hook, none); });
         const ntr::Rom full_rom = ntr::Rom::Parse(full.image);
@@ -1409,7 +1409,7 @@ std::optional<ProgramSet> RipProgram(const Program& program, dse::Build build, c
 
     const auto image_of = [&](const std::map<uint32_t, std::vector<uint8_t>>& kept)
     {
-        return rip::MakeDseSet(rom, code, stub, kept).image;
+        return rip::MakeDseSet(rom, code, stub, kept, bugs).image;
     };
     const std::optional<HookLibrary> hook_library =
         MakeHookLibrary(rom, hook, song_files->whole, image_of, kStartLimitSeconds, error, song_files->packs);
@@ -1418,7 +1418,15 @@ std::optional<ProgramSet> RipProgram(const Program& program, dse::Build build, c
         return std::nullopt;
     }
     const rip::DseSet set =
-        rip::MakeDseSet(rom, code, stub, rip::KeptFiles(rom, hook_library->files, hook_library->partial));
+        rip::MakeDseSet(rom, code, stub, rip::KeptFiles(rom, hook_library->files, hook_library->partial), bugs);
+    for (const xsflib::KnownBug& bug : set.fixed_bugs)
+    {
+        std::fprintf(stderr, "fixed: %.*s\n", static_cast<int>(bug.description.size()), bug.description.data());
+    }
+    if (bugs != xsflib::KnownBugs() && set.fixed_bugs.empty())
+    {
+        std::fprintf(stderr, "warning: --fix-driver-bugs changes nothing: this game takes no fix\n");
+    }
 
     const std::vector<rip::SetBoot>& set_boots = hook_library->boots;
     const std::size_t failed =
@@ -1493,7 +1501,7 @@ std::optional<ProgramSet> RipProgram(const Program& program, dse::Build build, c
 } // namespace
 
 int RipDse(const std::string& input, const ntr::Rom& rom, const xsflib::cli::RipOptions& o, bool effects,
-           xsflib::cli::FileNameRegistries& names)
+           xsflib::KnownBugs bugs, xsflib::cli::FileNameRegistries& names)
 {
     std::string error;
     const std::optional<rip::DseCode> code = rip::FindDseCode(rom, error);
@@ -1603,7 +1611,7 @@ int RipDse(const std::string& input, const ntr::Rom& rom, const xsflib::cli::Rip
         }
 
         std::optional<ProgramSet> set =
-            RipProgram(program, *build, o, std::move(jobs[i]), std::move(streams[i]), effect_files[i], error);
+            RipProgram(program, *build, o, bugs, std::move(jobs[i]), std::move(streams[i]), effect_files[i], error);
         if (!set)
         {
             const std::string of = program.name.empty() ? "" : "'s program " + program.name;

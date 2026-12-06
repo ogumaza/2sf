@@ -28,6 +28,7 @@
 #include "xsflib/cli/length_analysis.h"
 #include "xsflib/cli/rip.h"
 #include "xsflib/files.h"
+#include "xsflib/known_bugs.h"
 #include "xsflib/rip/length.h"
 
 #include "rip/boots.h"
@@ -76,6 +77,8 @@ constexpr char kUsage[] =
     "  --stream-files       write the game's stream files (.strm) beside the set, in place of stream minis,\n"
     "                       and a .txtp for each song that chains streams. They play at full level\n"
     "  --bgm                rip only the music (the default)\n"
+    "  --fix-driver-bugs    fix the known bugs of the game's sound driver (default: rip them as the game\n"
+    "                       plays them). The Explorers games take the fix of DSE's key groups\n"
     "  --no-length          omit the length and fade tags\n"
     "  --jobs N             the number of songs that run at once (default: the number of CPU threads)\n"
     "  --game NAME, --artist NAME, --year DATE, --copyright TEXT\n"
@@ -90,6 +93,7 @@ struct Options : xsflib::cli::RipOptions
 {
     bool effects = false;
     bool stream_files = false;
+    xsflib::KnownBugSetting known_bugs = xsflib::KnownBugSetting::kFollowMode; // kFix with --fix-driver-bugs
 };
 
 int ParseOption(const std::string& option, const std::function<std::string()>&, Options& o)
@@ -103,6 +107,12 @@ int ParseOption(const std::string& option, const std::function<std::string()>&, 
     if (option == "--stream-files")
     {
         o.stream_files = true;
+        return 0;
+    }
+
+    if (option == "--fix-driver-bugs")
+    {
+        o.known_bugs = xsflib::KnownBugSetting::kFix;
         return 0;
     }
 
@@ -234,6 +244,13 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
         const bool dse = twosf::rip::ListsDseGame(game_code);
         const bool spd = twosf::rip::ListsSpdGame(game_code);
         const bool krawall = twosf::rip::ListsKrawallGame(game_code);
+
+        // Only the games on DSE take fixes of their driver's known bugs.
+        if (!dse && o.known_bugs != xsflib::KnownBugSetting::kFollowMode)
+        {
+            std::fprintf(stderr, "warning: --fix-driver-bugs changes nothing: this game takes no fix\n");
+        }
+
         if (!dse && !spd && !krawall && !twosf::rip::ListsUniversomoGame(game_code))
         {
             return twosf::tools::RipSdat(input, rom, o, {.effects = o.effects, .stream_files = o.stream_files}, names);
@@ -247,7 +264,7 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
 
         if (dse)
         {
-            return twosf::tools::RipDse(input, rom, o, o.effects, names);
+            return twosf::tools::RipDse(input, rom, o, o.effects, xsflib::KnownBugs(o.known_bugs, false), names);
         }
 
         if (spd)

@@ -249,6 +249,9 @@ code instead, such as `NTR-YLTE.2sflib` for the Diabolical Box.
 - `--effects` adds the sound effects to the set. The default is the music alone.
 - `--stream-files` writes the stream files of a game on the SDK's sound archive player beside the set, in place of
   stream minis, and a `.txtp` file for each song that chains streams. These files play at full level.
+- `--fix-driver-bugs` fixes the known bugs of the sound driver of the game in the set's code. Such a set no longer
+  plays exactly as the game does. Today only the three Explorers games take a fix (see "Games on DSE"). Rip such a
+  set into a folder of its own (`-o`): its library has the same name as the library of a set without fixes.
 - `--no-length` leaves out the length and fade tags.
 - `--jobs N` sets how many songs run at once. The default is the number of CPU threads.
 - `--game`, `--artist`, `--year`, `--copyright` and `--by` set those tags. `--by` writes `2sfby`. Without `--game`, the
@@ -347,6 +350,15 @@ files of the songs of the set. Songs are named after their files, such as `bgm00
 of music, `bgm0000`, that none of its routines starts: the sound code of the game refuses number 0. The set changes that
 one instruction, and the code of the game then plays `bgm0000` like any other piece. Its mini comes last. A song that
 plays no notes gets no mini. `--effects` adds nothing yet: the sound effects of these games aren't ripped.
+
+DSE's driver drops some notes in the Explorers games, and a set drops them too, as the game does. When a key group of
+the bank has no voice left, and no voice of the group ranks below the new note (by its priority and the stage of its
+envelope), as when every voice of the group started in the same tick, the driver takes the last voice of the group's
+range, whatever plays there. The note of another track on that voice stops at once. In Sky, programs 69, 72, 73 and 76
+play two samples on keys 79 and 80 in a group of one voice, and 26 notes of five pieces go this way, 18 of them in
+`bgm0156` (Sky Peak Prairie), among them a note of the lead at 33.85 s. With `--fix-driver-bugs`, the set changes five
+instructions of the driver in the game's code (Sky, Time and Darkness, USA). The driver then gives such a note a free
+voice, or a voice that ranks below it, as it does for any other note. The other notes play as before.
 
 The Inazuma Eleven games start their music by the name of the song, from the main loop of the game. There the stub
 starts the song with the game's routine for music, with no fade in or out. It then runs the loop of the game for the
@@ -492,7 +504,9 @@ does. They run every mini on each start-up. The lengths come from the start-up w
 
 ## Credits
 
-2SF was created by unknownfile, whose "2sf specifications, revision 7" defines the format.
+- **2SF** was created by unknownfile, whose "2sf specifications, revision 7" defines the format.
+
+The credits for the code that 2sf builds on are in the READMEs of its libraries.
 
 ## Licence
 
