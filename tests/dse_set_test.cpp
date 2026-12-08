@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "ntdlib/arm/assembler.h"
+#include "ntdlib/dse/game_starts.h"
 #include "ntdlib/ntr/rom.h"
 #include "ntdlib/testing/nds_files.h"
 #include "xsflib/bytes.h"
@@ -243,6 +244,21 @@ void TestStarts()
     Check(start_by_calls("lt3/snd/BG_999.csnd") == DseStart{.number = 999}, "the file itself, up to 999");
     Check(!start_by_calls("lt3/snd/BG_007.csndx/BG_007.SMD") && !start_by_calls("lt3/snd/BG_1000.csnd"),
           "no start for a longer name or a number of four digits");
+
+    // A start by calls whose format has no number starts a song inside a file of the folder by the file's name, with
+    // the prefix and without the extension. A name too long for the stub's data gives none.
+    DseCode named = calls;
+    named.bgm_format = "sound/m";
+    named.song_name_prefix = ":";
+    const auto start_by_name = [&](const std::string& path)
+    {
+        return twosf::rip::DseStartOf(named, three_digits, path);
+    };
+    Check(start_by_name("sound/m04_bgm_d_04.bgm/M04_BGM_D_04.smd") == DseStart{.name = ":m04_bgm_d_04"},
+          "a song by the name of the file that contains it");
+    Check(!start_by_name("sound/m04_bgm_d_04.bgm") && !start_by_name("sound/se_sys.se/SE_SYS.smd") &&
+              !start_by_name("sound/m_a_name_longer_than_the_data.bgm/X.smd"),
+          "no start for the file itself, another file or a long name");
 }
 
 void TestTable()
@@ -745,8 +761,9 @@ void TestStreamEffects()
 }
 
 // A kind of streams started by the game's calls whose format has no number lists the streams by name: every stream in
-// its folder, named by the kind's prefix and the file's name without the extension. A file elsewhere, a file with no
-// stream's header and a name too long for the stub aren't streams of the kind.
+// its folder, named by the kind's prefix and the file's name without the extension, in either case. A file elsewhere,
+// a file with no stream's header and a name too long for the stub aren't streams of the kind. A kind marked as effects
+// gives sound effects, after the music.
 void TestStreamsByName()
 {
     const std::vector<uint8_t> stream = twosf::testing::SadlFile(0xB4, 2, 2, std::vector<uint8_t>(16, 0x80), false);
@@ -754,10 +771,12 @@ void TestStreamsByName()
     spec.files = {{"str/jingle/SJ01.SAD", stream},
                   {"str/jingle/SJ02.SAD", std::vector<uint8_t>(0x80, 0)},
                   {"str/jingle/SJ_NAME_THAT_IS_LONG.SAD", stream},
-                  {"str/bgm/M01.SAD", stream}};
+                  {"str/bgm/M01.SAD", stream},
+                  {"str/fire/f01.sad", stream}};
     const std::vector<uint8_t> image = ntdlib::testing::nds_files::BuildImage(spec).first;
     const ntdlib::ntr::Rom rom = ntdlib::ntr::Rom::Parse(image);
-    const twosf::rip::DseStreamKind kinds[] = {{.format = "str/jingle/", .name_prefix = "jingle/"}};
+    const twosf::rip::DseStreamKind kinds[] = {{.format = "str/fire/", .name_prefix = ":", .effect = true},
+                                               {.format = "str/jingle/", .name_prefix = "jingle/"}};
     DseCode code;
     code.start = twosf::rip::DseStartKind::kCalls;
     code.streams = kinds;
@@ -765,10 +784,79 @@ void TestStreamsByName()
     std::string found;
     for (const twosf::rip::DseStream& each : twosf::rip::DseStreams(rom, code))
     {
-        found += each.name + " " + each.label + " " + each.path + "; ";
+        found += each.name + " " + each.label + " " + each.path + (each.effect ? " effect" : "") + "; ";
     }
 
-    Check(found == "jingle/SJ01 SJ01 str/jingle/SJ01.SAD; ", "the streams by name: " + found);
+    Check(found == "jingle/SJ01 SJ01 str/jingle/SJ01.SAD; :f01 f01 str/fire/f01.sad effect; ",
+          "the streams by name: " + found);
+}
+
+// A kind with a state lists each stream of an earlier kind again, with the state's suffix and its kind, right after the
+// stream's first state. It lists no file that no earlier kind lists.
+void TestStreamStates()
+{
+    const std::vector<uint8_t> stream = twosf::testing::SadlFile(0xB4, 2, 2, std::vector<uint8_t>(16, 0x80), false);
+    ntdlib::testing::nds_files::Image spec;
+    spec.files = {{"str/a2.SAD", stream}, {"str/a1.SAD", stream}, {"str/b1.SAD", stream}, {"str/c1.SAD", stream}};
+    const std::vector<uint8_t> image = ntdlib::testing::nds_files::BuildImage(spec).first;
+    const ntdlib::ntr::Rom rom = ntdlib::ntr::Rom::Parse(image);
+    const twosf::rip::DseStreamKind kinds[] = {{.format = "str/a", .name_prefix = ":"},
+                                               {.format = "str/b", .name_prefix = ":"},
+                                               {.format = "str/a", .name_prefix = ":", .state = "_LEVEL134"},
+                                               {.format = "str/c", .name_prefix = ":", .state = "_LEVEL109"}};
+    DseCode code;
+    code.start = twosf::rip::DseStartKind::kCalls;
+    code.streams = kinds;
+
+    std::string found;
+    for (const twosf::rip::DseStream& each : twosf::rip::DseStreams(rom, code))
+    {
+        found += each.name + each.state + " " + std::to_string(each.kind) + "; ";
+    }
+
+    Check(found == ":a1 0; :a1_LEVEL134 2; :a2 0; :a2_LEVEL134 2; :b1 1; ",
+          "the second states follow their streams: " + found);
+}
+
+// Nine Hours, Nine Persons, Nine Doors starts three streams at a second volume (dse_set.cpp's table). Each state's
+// suffix gives the level whose DSE volume equals the stream player's volume: the script's volume × the stream level
+// 107 / 128 (ntdlib::dse::LevelOfVolume). Each kind with a state reaches the streams of a kind before it.
+void TestNineHoursStreamStates()
+{
+    constexpr uint32_t kStreamLevel = 107;
+    constexpr uint32_t kLevelScale = 128;
+    constexpr std::size_t kVolumeArgument = 2;
+    const DseCode* const code = twosf::rip::DseTableRow("BSKE");
+    if (code == nullptr)
+    {
+        Check(false, "the table lists Nine Hours, Nine Persons, Nine Doors");
+        return;
+    }
+
+    std::string states;
+    for (std::size_t kind = 0; kind < code->streams.size(); kind++)
+    {
+        const twosf::rip::DseStreamKind& stream_kind = code->streams[kind];
+        if (std::string_view(stream_kind.state).empty())
+        {
+            continue;
+        }
+
+        const uint32_t volume = stream_kind.calls.front().arguments[kVolumeArgument];
+        const int player_volume = static_cast<int>(volume * kStreamLevel / kLevelScale);
+        const std::string suffix = "_LEVEL" + std::to_string(ntdlib::dse::LevelOfVolume(player_volume));
+        const auto first_state = [&stream_kind](const twosf::rip::DseStreamKind& other)
+        {
+            return std::string_view(other.state).empty() && std::string_view(other.format) == stream_kind.format;
+        };
+        const bool after_first = std::ranges::any_of(code->streams.first(kind), first_state);
+        const std::string what = std::string(stream_kind.format) + "'s state " + stream_kind.state + " at the volume " +
+                                 std::to_string(volume) + ", after its first state: " + suffix;
+        Check(suffix == stream_kind.state && after_first, what);
+        states += std::string(stream_kind.format) + stream_kind.state + " ";
+    }
+
+    Check(states == "sound/m17__LEVEL134 sound/m19__LEVEL202 sound/m26__LEVEL109 ", "999's stream states: " + states);
 }
 
 // DseDriverRoutines lists the sleep, DSE's four routines and the setter of a song. A driver that loads no songs gives
@@ -828,6 +916,8 @@ int main()
     TestStop();
     TestStreamEffects();
     TestStreamsByName();
+    TestStreamStates();
+    TestNineHoursStreamStates();
     TestDriverRoutines();
 
     return xsflib::testing::Summary("dse_set");

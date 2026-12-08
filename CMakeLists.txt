@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 
 cmake_minimum_required(VERSION 3.20)
-project(twosf VERSION 0.5.0 LANGUAGES C CXX)
+project(twosf VERSION 0.6.0 LANGUAGES C CXX)
 
 # xsflib is a library for players and rippers of the PSF family. It's a submodule. Its XsflibProject.cmake sets what a
 # project built on it starts with: C++20, a release build by default, the static C runtime, the options that keep the
@@ -104,7 +104,7 @@ add_library(twosf_rip STATIC
 target_include_directories(twosf_rip PUBLIC src)
 target_link_libraries(twosf_rip PUBLIC twosf_format twosf_player ntdlib::ntr ntdlib::ntr_machine
                       ntdlib::arm_assembler ntdlib::universomo ntdlib::ntr_sound_routines ntdlib::ntr_rip
-                      ntdlib::dse_lengths ntdlib::dse_rip ntdlib::spd ntdlib::krawall_ntr ntdlib::nspace
+                      ntdlib::dse_lengths ntdlib::dse_rip ntdlib::spd ntdlib::krawall_ntr ntdlib::nspace ntdlib::inis
                       PRIVATE seqlib::seqlib xsflib::zlib)
 target_compile_options(twosf_rip PRIVATE ${TWOSF_WARNINGS})
 

@@ -78,7 +78,9 @@ constexpr char kUsage[] =
     "                       and a .txtp for each song that chains streams. They play at full level\n"
     "  --bgm                rip only the music (the default)\n"
     "  --fix-driver-bugs    fix the known bugs of the game's sound driver (default: rip them as the game\n"
-    "                       plays them). The Explorers games take the fix of DSE's key groups\n"
+    "                       plays them). The Explorers games and Nine Hours, Nine Persons, Nine Doors take\n"
+    "                       the fix of DSE's key groups, and Osu! Tatakae! Ouendan 2 the fix of three\n"
+    "                       streams' rates\n"
     "  --no-length          omit the length and fade tags\n"
     "  --jobs N             the number of songs that run at once (default: the number of CPU threads)\n"
     "  --game NAME, --artist NAME, --year DATE, --copyright TEXT\n"
@@ -245,15 +247,19 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
         const bool spd = twosf::rip::ListsSpdGame(game_code);
         const bool krawall = twosf::rip::ListsKrawallGame(game_code);
 
-        // Only the games on DSE take fixes of their driver's known bugs.
-        if (!dse && o.known_bugs != xsflib::KnownBugSetting::kFollowMode)
+        // Only the games on DSE and on the SDK's sound archives take fixes of their driver's known bugs. Their rips say
+        // whether the game takes one.
+        const xsflib::KnownBugs bugs(o.known_bugs, false);
+        const bool sdat = !dse && !spd && !krawall && !twosf::rip::ListsUniversomoGame(game_code);
+        if (!dse && !sdat)
         {
-            std::fprintf(stderr, "warning: --fix-driver-bugs changes nothing: this game takes no fix\n");
+            twosf::tools::ReportFixedBugs({}, bugs);
         }
 
-        if (!dse && !spd && !krawall && !twosf::rip::ListsUniversomoGame(game_code))
+        if (sdat)
         {
-            return twosf::tools::RipSdat(input, rom, o, {.effects = o.effects, .stream_files = o.stream_files}, names);
+            return twosf::tools::RipSdat(input, rom, o,
+                                         {.effects = o.effects, .stream_files = o.stream_files, .bugs = bugs}, names);
         }
 
         // Only a game on the SDK's sound archive player has stream files to write.
@@ -264,7 +270,7 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
 
         if (dse)
         {
-            return twosf::tools::RipDse(input, rom, o, o.effects, xsflib::KnownBugs(o.known_bugs, false), names);
+            return twosf::tools::RipDse(input, rom, o, o.effects, bugs, names);
         }
 
         if (spd)

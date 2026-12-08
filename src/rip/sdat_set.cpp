@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "ntdlib/arm/assembler.h"
+#include "ntdlib/inis/known_bugs.h"
 #include "ntdlib/ntr/compact_image.h"
 #include "ntdlib/ntr/machine.h"
 #include "ntdlib/ntr/main_memory.h"
@@ -110,6 +111,7 @@ struct StartValues
     uint32_t entry = 0;
     uint32_t bank = 0;
     uint32_t heap = 0;
+    std::optional<int> text; // the label of a call stub's text (BuildCallStub)
 };
 
 // Values that each take a literal: a block with them has its largest form.
@@ -880,11 +882,17 @@ std::optional<std::array<uint32_t, 2>> RelocatableThumb(uint32_t halves)
     return std::array<uint32_t, 2>{*first, *second};
 }
 
+uint32_t HookAddress(const SdatCode& code)
+{
+    return code.hook != 0 ? code.hook : code.update;
+}
+
 uint32_t HookWord(const SdatCode& code)
 {
-    const uint32_t update = code.update & ~1u;
+    const uint32_t hook = HookAddress(code);
+    const uint32_t update = hook & ~1u;
 
-    return (code.update & 1) != 0 ? ThumbBlx(update, code.stub) : Branch(update, code.stub);
+    return (hook & 1) != 0 ? ThumbBlx(update, code.stub) : Branch(update, code.stub);
 }
 
 std::vector<uint8_t> DsImage(const ntr::Rom& rom)
@@ -975,10 +983,12 @@ uint32_t LargestStartBlock(const SdatCode& code, bool with_states);
 
 // FindSdatCode with `entry`, the table entry of the game, or null for a game outside the tables. `code` is the ARM9
 // binary and its overlays, decompressed (ntr::Arm9CodeAndOverlays), or empty to decompress them here for an entry.
-// Without `sequences`, the set starts no sequence, and the search of the SDK's start and load doesn't count.
+// Without `sequences`, the set starts no sequence, and the search of the SDK's start and load doesn't count. The wait
+// is `row_wait`, the wait of a game's row (GameHook), with no arguments. Without one it is the table entry's wait, and
+// then the search's. The search's waits count only where neither gives one.
 std::optional<SdatCode> FindCode(const ntr::Rom& rom, const GameStartEntry* entry,
                                  std::span<const ntr::LoadedCode> code_and_overlays, std::string& error,
-                                 bool sequences = true)
+                                 bool sequences = true, std::optional<uint32_t> row_wait = std::nullopt)
 {
     const ntr::LoadedCode arm9 = ntr::Arm9Code(rom);
     const ntr::SoundRoutines routines = ntr::FindSoundRoutines(arm9, rom.Header().arm9.entry);
@@ -995,11 +1005,13 @@ std::optional<SdatCode> FindCode(const ntr::Rom& rom, const GameStartEntry* entr
     };
 
     // A listed game takes its starts from the table, and its wait where the table gives one. The search of the SDK's
-    // start and load doesn't count then, nor for a set without sequences.
+    // start and load doesn't count then, nor for a set without sequences. Nor does the search of the wait where the row
+    // or the table gives one.
     const bool sdk_start = !listed && sequences;
+    const bool given_wait = row_wait.has_value() || (listed && entry->wait);
     const std::size_t starts = sdk_start ? routines.starts.size() : 1;
     const std::size_t loads = sdk_start ? routines.loads.size() : 1;
-    const std::size_t waits = listed && entry->wait ? 1 : routines.waits.size();
+    const std::size_t waits = given_wait ? 1 : routines.waits.size();
     for (const std::optional<std::string>& problem :
          {count(routines.updates.size(), "the sound library's update (NNS_SndMain)"),
           count(starts, "the start of a sequence (NNS_SndArcPlayerStartSeq)"),
@@ -1034,7 +1046,11 @@ std::optional<SdatCode> FindCode(const ntr::Rom& rom, const GameStartEntry* entr
         code.loader = routines.loads[0].wrapper;
         code.load = routines.loads[0].load;
     }
-    if (listed && entry->wait)
+    if (row_wait)
+    {
+        code.wait = *row_wait;
+    }
+    else if (listed && entry->wait)
     {
         code.wait = entry->wait->routine;
         for (std::size_t i = 0; i < entry->wait->count; i++)
@@ -1103,13 +1119,14 @@ std::optional<SdatCode> FindCode(const ntr::Rom& rom, const GameStartEntry* entr
 
 } // namespace
 
-std::optional<SdatCode> FindSdatCode(const ntr::Rom& rom, std::string& error, bool sequences)
+std::optional<SdatCode> FindSdatCode(const ntr::Rom& rom, std::string& error, bool sequences,
+                                     std::optional<uint32_t> wait)
 {
     const std::string_view game_code = rom.Header().game_code;
     const auto entry = std::ranges::find(kGameStarts, game_code, &GameStartEntry::game_code);
     if (entry == std::ranges::end(kGameStarts))
     {
-        return FindCode(rom, nullptr, {}, error, sequences);
+        return FindCode(rom, nullptr, {}, error, sequences, wait);
     }
 
     // A game with an entry for each revision takes the entry whose words match, or else the first, whose check then
@@ -1121,7 +1138,8 @@ std::optional<SdatCode> FindSdatCode(const ntr::Rom& rom, std::string& error, bo
     };
     const auto revision = std::ranges::find_if(kGameStarts, matches);
 
-    return FindCode(rom, revision != std::ranges::end(kGameStarts) ? &*revision : &*entry, code, error);
+    return FindCode(rom, revision != std::ranges::end(kGameStarts) ? &*revision : &*entry, code, error, sequences,
+                    wait);
 }
 
 std::optional<SdatCode> FindTableCode(const ntr::Rom& rom, const GameStartEntry& entry, std::string& error)
@@ -1630,7 +1648,8 @@ uint32_t DirectCall(uint32_t at, uint32_t target)
 }
 
 // Loads `argument` of a table's call with `values` into the register `reg`. Throws std::logic_error for the result of
-// the call before in any argument but the first (`index` 0) of a call after a list's first (`first`).
+// the call before in any argument but the first (`index` 0) of a call after a list's first (`first`), and for a text's
+// address where `values` has no text.
 void LoadArgument(arm::ArmAssembler& a, int reg, const StubArgument& argument, std::size_t index, bool first,
                   const StartValues& values)
 {
@@ -1667,6 +1686,15 @@ void LoadArgument(arm::ArmAssembler& a, int reg, const StubArgument& argument, s
     case StubArgument::Kind::kWord:
         a.LoadConstant(reg, argument.value);
         a.Ldr(reg, reg, 0);
+        break;
+
+    case StubArgument::Kind::kText:
+        if (!values.text)
+        {
+            throw std::logic_error("a text's address as an argument of a stub without a text");
+        }
+
+        a.LoadAddress(reg, *values.text);
         break;
 
     case StubArgument::Kind::kResult:
@@ -1951,17 +1979,26 @@ SdatStub BuildManagerStreamStub(const SdatCode& code, uint32_t stream)
     return {.bytes = a.Finish()};
 }
 
-// The SDK's load and start of the sequence, with the game's restart of its sound before the restart's sequence.
+// The SDK's load and start of the sequence. With a restart, the game's start-up of its sound comes first: before the
+// restart's sequence, or before every sequence.
 void EmitSdkStart(arm::ArmAssembler& a, const SdatCode& code)
 {
-    // The game's start-up of its sound again, before the one sequence that the game plays after it.
+    // The game's start-up of its sound again, before the one sequence that the game plays after it, or before every
+    // sequence.
     if (code.restart)
     {
         const int load = a.NewLabel();
-        a.Ldr(0, kData, kSoundField);
-        a.Cmp(0, code.restart->sequence);
-        a.B(load, arm::Condition::kNe);
+        if (code.restart->sequence)
+        {
+            a.Ldr(0, kData, kSoundField);
+            a.Cmp(0, *code.restart->sequence);
+            a.B(load, arm::Condition::kNe);
+        }
         a.Mov(0, code.restart->argument);
+        if (code.restart->second_argument)
+        {
+            a.LoadConstant(1, *code.restart->second_argument);
+        }
         Call(a, code.restart->routine);
         a.Bind(load);
     }
@@ -2139,45 +2176,88 @@ std::vector<const GameState*> StatesOf(const SdatCode& code, std::string_view la
     return states;
 }
 
-SdatStub BuildCallStub(const SdatCode& code, const StubCall& call, std::optional<FrameRoutine> frame)
+// Loads the argument of a frame routine into r0: a constant, or the word at an address of main memory.
+void LoadFrameArgument(arm::ArmAssembler& a, const StubArgument& argument)
+{
+    a.LoadConstant(0, argument.value);
+    if (argument.kind == StubArgument::Kind::kWord)
+    {
+        a.Ldr(0, 0, 0);
+    }
+}
+
+// A call stub's text at `label`, where it has one: its bytes and a 0, then zeros up to a word's end.
+void EmitText(arm::ArmAssembler& a, std::optional<int> label, std::string_view text)
+{
+    if (!label)
+    {
+        return;
+    }
+
+    a.Bind(*label);
+    for (const ntr::GameWord& word : ntr::TextWords(0, text))
+    {
+        a.Word(word.value);
+    }
+}
+
+SdatStub BuildCallStub(const SdatCode& code, std::span<const StubCall> calls, std::optional<FrameRoutine> frame,
+                       std::string_view text)
 {
     const auto fixed = [](const StubArgument& argument)
     {
-        return argument.kind == StubArgument::Kind::kConstant || argument.kind == StubArgument::Kind::kWord;
+        return argument.kind == StubArgument::Kind::kConstant || argument.kind == StubArgument::Kind::kWord ||
+               argument.kind == StubArgument::Kind::kResult || argument.kind == StubArgument::Kind::kText;
     };
-    if (!std::ranges::all_of(std::span(call.arguments).first(call.count), fixed))
+    const auto all_fixed = [&](const StubCall& call)
     {
-        throw std::logic_error("a call stub's argument that isn't a constant or a word");
+        return std::ranges::all_of(std::span(call.arguments).first(call.count), fixed);
+    };
+    const bool frame_fixed = !frame || !frame->argument || frame->argument->kind == StubArgument::Kind::kConstant ||
+                             frame->argument->kind == StubArgument::Kind::kWord;
+    if (!std::ranges::all_of(calls, all_fixed) || !frame_fixed)
+    {
+        throw std::logic_error("a call stub's argument that isn't a constant, a word or a result");
     }
 
     arm::ArmAssembler a(code.stub);
-    const std::span<const StubCall> calls(&call, 1);
+    const StartValues values = {.text = text.empty() ? std::nullopt : std::optional<int>(a.NewLabel())};
     if (!frame)
     {
-        EmitCalls(a, calls, {});
+        EmitCalls(a, calls, values);
         EmitFrames(a, code);
+        EmitText(a, values.text, text);
         a.Pool();
         return {.bytes = a.Finish()};
     }
 
-    // A frame routine that doesn't call the update: each frame, the wait, the frame routine, then the update.
+    // A frame routine that doesn't call the update: each frame, the wait, the frame routine, then the update, or with
+    // `wait_last` the routine, the update, then the wait.
     if (!frame->calls_update)
     {
         const int update = a.NewLabel();
         const int each_frame = a.NewLabel();
-        EmitCalls(a, calls, {});
+        EmitCalls(a, calls, values);
         a.Bind(each_frame);
-        EmitWait(a, code);
+        if (!frame->wait_last)
+        {
+            EmitWait(a, code);
+        }
         if (frame->argument)
         {
-            a.LoadConstant(0, *frame->argument);
+            LoadFrameArgument(a, *frame->argument);
         }
         Call(a, frame->routine);
         a.Bl(update);
+        if (frame->wait_last)
+        {
+            EmitWait(a, code);
+        }
         a.B(each_frame);
 
         a.Bind(update);
         EmitUpdate(a, code);
+        EmitText(a, values.text, text);
         a.Pool();
         return {.bytes = a.Finish()};
     }
@@ -2194,12 +2274,12 @@ SdatStub BuildCallStub(const SdatCode& code, const StubCall& call, std::optional
     a.LoadAddress(0, entered);
     a.Mov(1, 1);
     a.Str(1, 0);
-    EmitCalls(a, calls, {});
+    EmitCalls(a, calls, values);
     a.Bind(each_frame);
     EmitWait(a, code);
     if (frame->argument)
     {
-        a.LoadConstant(0, *frame->argument);
+        LoadFrameArgument(a, *frame->argument);
     }
     Call(a, frame->routine);
     a.B(each_frame);
@@ -2208,9 +2288,15 @@ SdatStub BuildCallStub(const SdatCode& code, const StubCall& call, std::optional
     EmitUpdate(a, code);
     a.Bind(entered);
     a.Word(0);
+    EmitText(a, values.text, text);
     a.Pool();
 
     return {.bytes = a.Finish()};
+}
+
+SdatStub BuildCallStub(const SdatCode& code, const StubCall& call, std::optional<FrameRoutine> frame)
+{
+    return BuildCallStub(code, std::span<const StubCall>(&call, 1), frame);
 }
 
 SdatStub BuildSdatStub(const SdatCode& code, uint32_t heap, uint32_t sound, SoundKind kind,
@@ -2272,7 +2358,7 @@ SdatStub BuildSdatStub(const SdatCode& code, uint32_t heap, uint32_t sound, Soun
 }
 
 SdatSet MakeSdatSet(const ntr::Rom& rom, const SdatCode& code, const SdatStub& stub,
-                    const std::map<uint32_t, std::vector<uint8_t>>& files)
+                    const std::map<uint32_t, std::vector<uint8_t>>& files, xsflib::KnownBugs bugs)
 {
     if (stub.bytes.size() > code.stub_end - code.stub)
     {
@@ -2287,8 +2373,13 @@ SdatSet MakeSdatSet(const ntr::Rom& rom, const SdatCode& code, const SdatStub& s
     {
         ApplyPatch(parts.arm9, base, patch);
     }
+
+    // The fixes of the known bugs of iNiS's stream player that the set doesn't play.
+    std::vector<xsflib::KnownBug> fixed_bugs =
+        ApplyCodeFixes(parts.arm9, base, ntdlib::inis::CodeFixesOf({.address = base, .bytes = parts.arm9}), bugs);
+
     std::ranges::copy(stub.bytes, parts.arm9.begin() + (code.stub - base));
-    xsflib::StoreLe32(&parts.arm9[(code.update & ~1u) - base], HookWord(code));
+    xsflib::StoreLe32(&parts.arm9[(HookAddress(code) & ~1u) - base], HookWord(code));
 
     // A game in the table of games plays its music from a separate thread. The main thread sleeps for good after the
     // sound's start-up: mov r0, #0, then the wait, then back.
@@ -2315,7 +2406,7 @@ SdatSet MakeSdatSet(const ntr::Rom& rom, const SdatCode& code, const SdatStub& s
         }
     }
 
-    SdatSet set;
+    SdatSet set{.fixed_bugs = std::move(fixed_bugs)};
     set.image = ntr::WriteCompactImage(rom, parts);
     for (const std::size_t i : decompressed)
     {

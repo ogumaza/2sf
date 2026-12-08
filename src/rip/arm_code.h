@@ -13,6 +13,7 @@
 
 #include "ntdlib/arm/assembler.h"
 #include "ntdlib/ntr/code.h"
+#include "xsflib/known_bugs.h"
 
 namespace twosf::rip
 {
@@ -45,6 +46,13 @@ inline GamePatch PatchedWord(const GamePatch& patch)
 
 // Writes `patch` into `arm9`, the ARM9 binary decompressed. `arm9` starts at `base`.
 void ApplyPatch(std::span<uint8_t> arm9, uint32_t base, const GamePatch& patch);
+
+// Writes into `arm9`, the ARM9 binary decompressed at `base`, the fixed words of each of `fixes` whose bug `bugs`
+// doesn't play. Returns those bugs, each once, in the order of `fixes`. `fixes` are fixes whose original words `arm9`
+// contains, such as the result of a CodeFixesOf on the same bytes. Throws std::logic_error for a word of an overlay and
+// for a word that isn't all in `arm9` (ntdlib::ntr::WordAt).
+std::vector<xsflib::KnownBug> ApplyCodeFixes(std::span<uint8_t> arm9, uint32_t base,
+                                             std::span<const ntdlib::ntr::CodeFix> fixes, xsflib::KnownBugs bugs);
 
 // b <target> at `address`, in ARM code.
 uint32_t Branch(uint32_t address, uint32_t target);

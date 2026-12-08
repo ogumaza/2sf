@@ -69,15 +69,16 @@ struct Job
     rip::DseStart start;
     dse::SequenceSet files;                                 // indices into the DSE files
     int tick_microseconds = dse::Driver::kTickMicroseconds; // DSE's tick in the game's settings (dse::TickOf)
-    uint16_t held_voices = 0; // the voices that the game holds from its start-up on (dse::HeldVoicesOf)
+    uint16_t held_voices = 0;          // the voices that the game holds from its start-up on (dse::HeldVoicesOf)
+    int voices = dse::Driver::kVoices; // the voices that the game's settings give the driver (dse::VoiceCountOf)
     std::optional<xsflib::rip::Timing> timing;
     double start_ms = 0;              // the time from the boot to DSE's start of the song on the DS
     std::vector<int> volumes;         // the volume of DSE's start of the song on each boot, in the boots' order
     std::optional<std::string> error; // why the mini's run on the DS fails
 };
 
-// A stream of the set (rip::DseStream): its title, the song's label with the program's suffix, its header and what its
-// runs give.
+// A stream of the set (rip::DseStream): its title, the stream's label with its state's suffix and the program's
+// suffix, its header and what its runs give: the level of its channels on the boot with no backup memory among them.
 struct StreamJob
 {
     rip::DseStream stream;
@@ -85,6 +86,7 @@ struct StreamJob
     rip::SadlHeader header;
     std::optional<xsflib::rip::Timing> timing;
     double start_ms = 0;
+    std::optional<rip::ChannelLevel> level;
     std::optional<std::string> error;
 };
 
@@ -115,12 +117,12 @@ std::unique_ptr<GameFiles> ReadGameFiles(const ntr::Rom& rom)
 
 std::string StartName(const rip::DseStart& start)
 {
+    const std::string level = start.level != rip::kDseFullLevel ? " at level " + std::to_string(start.level) : "";
     if (!start.name.empty())
     {
-        return "BGM " + start.name;
+        return "BGM " + start.name + level;
     }
 
-    const std::string level = start.level != rip::kDseFullLevel ? " at level " + std::to_string(start.level) : "";
     const std::string change = start.change ? ", then the volume " + std::to_string(start.change->volume) + " over " +
                                                   std::to_string(start.change->frames) + " frames"
                                             : "";
@@ -130,13 +132,14 @@ std::string StartName(const rip::DseStart& start)
 
 // The starts of `start`'s song in each of its states (`starts`), with their labels' suffixes. Music that the game
 // starts at a level (ntdlib/dse/game_starts.h) takes the level of each state, and music that a change follows in a game
-// whose stub makes it (rip::DseCode::change_calls) the change. The first state's label is the song's.
+// whose stub makes it (rip::DseCode::change_calls) the change. Of the songs by name, only those of a stub that starts
+// songs by name with kCalls (rip::DseStartsSongsByName) take them. The first state's label is the song's.
 std::vector<std::pair<std::string, rip::DseStart>> StatesOf(const dse::GameStarts& starts, const rip::DseCode& code,
                                                             const rip::DseStart& start, const std::string& path)
 {
     const bool level = rip::DseTakesLevel(code);
     const bool change = code.change_calls.front().routine != 0;
-    if (start.me || (!level && !change) || !start.name.empty())
+    if (start.me || (!level && !change) || (!start.name.empty() && !rip::DseStartsSongsByName(code)))
     {
         return {{"", start}};
     }
@@ -534,11 +537,13 @@ const dse::NamedFile* FileAt(const GameFiles& files, const std::string& path)
     return found != files.dse.end() ? &*found : nullptr;
 }
 
-// Whether the game never starts `start`: music below the first number that the game's start of music takes, or any
-// song of a game whose code loads no song (rip::DseSongLoader).
+// Whether the game never starts `start`: music below the first number that the game's start of music takes, any song
+// of a game whose code loads no song (rip::DseSongLoader), or a song by name that the table lists as unused
+// (rip::DseCode::unused_songs).
 bool IsUnused(const rip::DseCode& code, const rip::DseStart& start, const rip::DseLimits& limits)
 {
-    return rip::HasSongLoader(code) || (!start.me && start.number < limits.first_bgm);
+    return rip::HasSongLoader(code) || (!start.me && start.number < limits.first_bgm) ||
+           (!start.name.empty() && std::ranges::find(code.unused_songs, start.name) != code.unused_songs.end());
 }
 
 // A program of the game whose songs a set rips: the game, or a second program (rip::DseProgram). A second program's rip
@@ -764,18 +769,18 @@ void ListSongs(std::span<const std::unique_ptr<Program>> programs, bool unused_s
     std::fflush(stdout);
 }
 
-// The streams of `program` (rip::DseStreams) that --only picks by their titles: the stream's label with the program's
-// suffix (ProgramSuffix). A stream with no sound up to its end, or to its loop's end, is left out with a message. The
-// streams of sound effects are left out too unless `effects`, with one message for them all. Their files go in
-// `effect_files`, and the library reserves them all the same. The library and the other streams' libraries are then
-// those of a rip with the effects.
+// The streams of `program` (rip::DseStreams) that --only picks by their titles: the stream's label with its state's
+// suffix (rip::DseStream::state) and the program's suffix (ProgramSuffix). A stream with no sound up to its end, or to
+// its loop's end, is left out with a message. The streams of sound effects are left out too unless `effects`, with one
+// message for them all. Their files go in `effect_files`, and the library reserves them all the same. The library and
+// the other streams' libraries are then those of a rip with the effects.
 std::vector<StreamJob> StreamJobs(const Program& program, const xsflib::cli::RipOptions& o, bool effects,
                                   std::vector<uint32_t>& effect_files)
 {
     std::vector<StreamJob> jobs;
     for (const rip::DseStream& stream : rip::DseStreams(*program.rom, program.code))
     {
-        const std::string label = stream.label + ProgramSuffix(program);
+        const std::string label = stream.label + stream.state + ProgramSuffix(program);
         if (!std::regex_search(label, o.only))
         {
             continue;
@@ -820,8 +825,8 @@ void ListStreams(std::span<const std::unique_ptr<Program>> programs)
             const char* const silent =
                 rip::SadlAudible(file, header, program->code.stream_build) ? "" : ", no sound (not ripped)";
             const char* const effect = stream.effect ? ", a sound effect" : "";
-            std::printf("%s%s  stream, %s, %u channel%s at %s Hz, %s%s%s%s\n", stream.label.c_str(),
-                        ProgramSuffix(*program).c_str(), stream.path.c_str(), header.channels,
+            std::printf("%s%s%s  stream, %s, %u channel%s at %s Hz, %s%s%s%s\n", stream.label.c_str(),
+                        stream.state.c_str(), ProgramSuffix(*program).c_str(), stream.path.c_str(), header.channels,
                         header.channels == 1 ? "" : "s", rip::SadlUpsampling(header) == 2 ? "16,364" : "32,728",
                         header.loop ? "loops" : "ends", effect, in_program.c_str(), silent);
         }
@@ -855,10 +860,14 @@ const ntr::RomFile* HolderOf(const ntr::Rom& rom, const std::string& path)
 }
 
 // The ROM file of each DSE file that `jobs` play: their songs, their banks and their main banks. A DSE file inside a
-// pack gives its range of the pack, widened to the card's pages. A DSE file that FindFiles found in a file's
-// decompressed bytes gives that file. Nothing when one of them is outside the image's files.
-std::optional<SongFileSet> SongFiles(const ntr::Rom& rom, const GameFiles& files, const std::vector<Job>& jobs)
+// pack gives its range of the pack, widened to the card's pages, or the whole file for a game of `code` that starts its
+// songs by name (rip::DseStartsSongsByName): the game reads the whole file that contains the song. A DSE file that
+// FindFiles found in a file's decompressed bytes gives that file. Nothing when one of them is outside the image's
+// files.
+std::optional<SongFileSet> SongFiles(const ntr::Rom& rom, const rip::DseCode& code, const GameFiles& files,
+                                     const std::vector<Job>& jobs)
 {
+    const bool by_name = rip::DseStartsSongsByName(code);
     SongFileSet set;
     for (const Job& job : jobs)
     {
@@ -884,7 +893,7 @@ std::optional<SongFileSet> SongFiles(const ntr::Rom& rom, const GameFiles& files
                 continue;
             }
 
-            if (range->whole)
+            if (range->whole || by_name)
             {
                 set.whole.insert(range->id);
                 continue;
@@ -1032,12 +1041,30 @@ std::string NoStateError(const Job& job)
     return "ntdlib's table has no state '" + job.state + "' of the song";
 }
 
-// `set`'s image with the words of the mini that starts `start` (rip::DseStartWords).
-std::vector<uint8_t> MiniImage(const rip::DseSet& set, const rip::DseStart& start, const rip::DseStart& library)
+// The block of the mini that starts `start` in `set`, a library whose stub starts `library`: the words of the start
+// (rip::DseStartWords), or for a stub that starts songs by name with kCalls (rip::DseStartsSongsByName), the whole stub
+// (rip::BuildDseStub) in place of the library's. Throws std::runtime_error when the stub doesn't fit its place.
+Block SongBlock(const rip::DseCode& code, const rip::DseSet& set, const rip::DseStart& start,
+                const rip::DseStart& library)
+{
+    if (!rip::DseStartsSongsByName(code))
+    {
+        return {set.start_word, rip::DseStartWords(start, library)};
+    }
+
+    const rip::DseStub stub = rip::BuildDseStub(code, start);
+    rip::CheckDseStubPlace(code, stub);
+
+    return {set.stub, stub.bytes};
+}
+
+// `set`'s image with the block of the mini that starts `start` (SongBlock).
+std::vector<uint8_t> MiniImage(const rip::DseCode& code, const rip::DseSet& set, const rip::DseStart& start,
+                               const rip::DseStart& library)
 {
     std::vector<uint8_t> image = set.image;
-    const std::vector<uint8_t> words = rip::DseStartWords(start, library);
-    std::ranges::copy(words, image.begin() + set.start_word);
+    const Block block = SongBlock(code, set, start, library);
+    std::ranges::copy(block.data, image.begin() + block.offset);
 
     return image;
 }
@@ -1061,7 +1088,7 @@ std::optional<std::string> AddReadRanges(const rip::DseCode& code, const rip::Ds
             return;
         }
 
-        runs[i] = rip::RunDseMini(MiniImage(full, job.start, library), code, boot.hook_clock,
+        runs[i] = rip::RunDseMini(MiniImage(code, full, job.start, library), code, boot.hook_clock,
                                   files.dse[job.files.banks.front()].bytes, files.dse[job.files.file].bytes, *state,
                                   boot.seconds, boot.backup);
     };
@@ -1132,7 +1159,7 @@ std::size_t RunMinis(const rip::DseCode& code, const rip::DseSet& set, const rip
     const std::vector<ntr::BackupMemory> backups = rip::BackupsOf(boots);
     const auto analyze = [&](Job& job)
     {
-        std::vector<uint8_t> image = MiniImage(set, job.start, library);
+        std::vector<uint8_t> image = MiniImage(code, set, job.start, library);
         const std::span<const uint8_t> song = files.dse[job.files.file].bytes;
         const std::span<const uint8_t> bank = files.dse[job.files.banks.front()].bytes;
         const std::optional<dse::SongState> state = TableState(*files.starts, job);
@@ -1181,7 +1208,7 @@ std::size_t RunMinis(const rip::DseCode& code, const rip::DseSet& set, const rip
             }
             const dse::StartParameters song_start = {.volume = static_cast<int16_t>(job.volumes.front())};
             job.timing = dse::MeasureSequence(loaded.Files(), build, xsflib::rip::Limit::kDefault, song_start,
-                                              job.tick_microseconds, job.held_voices);
+                                              job.tick_microseconds, job.held_voices, job.voices);
         }
         catch (const std::exception& e)
         {
@@ -1257,12 +1284,52 @@ Block StreamFileBlock(const ntr::Rom& rom, const ntr::Rom& set_rom, const Stream
     return {entry.start, {file.begin(), file.end()}};
 }
 
+// Fails each of `jobs` that plays a stream's second state (rip::DseStream::state) less than 1 dB from the job of the
+// stream's first state, where `jobs` contains both: the levels of their channels (StreamJob::level) give 20 × log10 of
+// the ratio of their volumes, at equal dividers. A second state must differ from the first by 1 dB or more. A song's
+// state follows the same rule (ntdlib/dse/game_starts.h).
+void CheckStreamStates(std::vector<StreamJob>& jobs)
+{
+    constexpr double kStateDecibels = 1.0;
+    constexpr uint32_t kVolumeBits = rip::ChannelLevel::kVolumeBits;
+    for (StreamJob& job : jobs)
+    {
+        const auto first_state = [&job](const StreamJob& other)
+        {
+            return other.stream.file_id == job.stream.file_id && other.stream.state.empty();
+        };
+        const auto first = std::ranges::find_if(jobs, first_state);
+        if (job.stream.state.empty() || job.error || first == jobs.end() || first->error)
+        {
+            continue;
+        }
+
+        if (!job.level || !first->level || job.level->divider != first->level->divider ||
+            (job.level->volume & kVolumeBits) == 0 || (first->level->volume & kVolumeBits) == 0)
+        {
+            job.error = "the runs give no levels of the two states' channels at one divider";
+            continue;
+        }
+
+        const double decibels = 20.0 * std::log10(static_cast<double>(job.level->volume & kVolumeBits) /
+                                                  static_cast<double>(first->level->volume & kVolumeBits));
+        if (std::abs(decibels) < kStateDecibels)
+        {
+            char difference[64];
+            std::snprintf(difference, sizeof difference, "%.2f", decibels);
+            job.error = "plays " + std::string(difference) + " dB from " + first->label +
+                        ": a second state must differ by 1 dB or more";
+        }
+    }
+}
+
 // Runs each stream's mini on the DS on each of `boots`: the checks confirm the set (rip::RunStreamMini on each boot,
-// rip::BootsError over them), and the run with no backup memory gives the time to the stream's start. After the hook,
-// each card read must reach a range that the set keeps (`partial` gives the files that it keeps in part), or the
-// stream's file. The length comes from the stream's samples and the rate of its channels (rip::StreamTiming), and the
-// first sounds and the end of a stream that ends from the render of 2sf's player (rip::TimeFromPlayer). A run or a
-// render that throws stops the rip with the stream's label in the message. Returns the number of minis that fail.
+// rip::BootsError over them), and the run with no backup memory gives the time to the stream's start and the level of
+// its channels. After the hook, each card read must reach a range that the set keeps (`partial` gives the files that it
+// keeps in part), or the stream's file. The length comes from the stream's samples and the rate of its channels
+// (rip::StreamTiming), and the first sounds and the end of a stream that ends from the render of 2sf's player
+// (rip::TimeFromPlayer). A second state must differ from its first state by 1 dB (CheckStreamStates). A run or a render
+// that throws stops the rip with the stream's label in the message. Returns the number of minis that fail.
 std::size_t RunStreams(const Program& program, const rip::DseSet& set, const rip::DseStart& library,
                        std::span<const rip::SetBoot> boots, const std::map<uint32_t, rip::FileRanges>& partial,
                        unsigned threads, std::vector<StreamJob>& jobs)
@@ -1316,6 +1383,7 @@ std::size_t RunStreams(const Program& program, const rip::DseSet& set, const rip
 
         job.error = rip::BootsError(backups, rip::StreamChecks(runs));
         job.start_ms = runs.front().start_ms;
+        job.level = runs.front().level;
         if (job.error)
         {
             return false;
@@ -1330,6 +1398,7 @@ std::size_t RunStreams(const Program& program, const rip::DseSet& set, const rip
     analysis.progress = "ran the streams'";
     analysis.progress_every = 10;
     xsflib::cli::AnalyzeLengths(jobs, threads, analyze, analysis);
+    CheckStreamStates(jobs);
 
     return ReportFailures(jobs);
 }
@@ -1344,9 +1413,10 @@ struct ProgramSet
 
 // Rips the songs of `jobs` (SongJobs) and the streams of `streams` (StreamJobs) of `program`: the library, a mini for
 // each song that plays a note, less the copies (DropCopies), then a mini for each stream, with the stream's file as its
-// second library, then the minis of the songs that the game never starts (IsUnused). The library keeps each stream's
-// file, and each of `effect_files` (StreamJobs), at its size, with zeros where no boot reads it. Returns nothing, with
-// `error` set, when the program can't be ripped.
+// second library, then the minis of the songs that the game never starts (IsUnused). The states of a stream share one
+// second library, titled by the stream's label and the program's suffix: the first of them in `streams` adds it. The
+// library keeps each stream's file, and each of `effect_files` (StreamJobs), at its size, with zeros where no boot
+// reads it. Returns nothing, with `error` set, when the program can't be ripped.
 std::optional<ProgramSet> RipProgram(const Program& program, dse::Build build, const xsflib::cli::RipOptions& o,
                                      xsflib::KnownBugs bugs, std::vector<Job> jobs, std::vector<StreamJob> streams,
                                      std::span<const uint32_t> effect_files, std::string& error)
@@ -1355,10 +1425,12 @@ std::optional<ProgramSet> RipProgram(const Program& program, dse::Build build, c
     const rip::DseCode& code = program.code;
     const GameFiles& files = *program.files;
 
-    // The length model plays the tick of the game's settings, with the voices that the game holds.
+    // The length model plays the tick of the game's settings, with the voices that the game holds and the count of the
+    // driver's voices.
     for (Job& job : jobs)
     {
         job.held_voices = dse::HeldVoicesOf(rom.Header().game_code);
+        job.voices = dse::VoiceCountOf(rom.Header().game_code);
         const dse::GameTick tick = dse::TickOf(rom.Header().game_code, job.sequence.path);
         if (!tick.tick_microseconds)
         {
@@ -1368,7 +1440,7 @@ std::optional<ProgramSet> RipProgram(const Program& program, dse::Build build, c
         job.tick_microseconds = *tick.tick_microseconds;
     }
 
-    std::optional<SongFileSet> song_files = SongFiles(rom, files, jobs);
+    std::optional<SongFileSet> song_files = SongFiles(rom, code, files, jobs);
     if (!song_files)
     {
         error = "its songs lie outside the image's files";
@@ -1419,14 +1491,7 @@ std::optional<ProgramSet> RipProgram(const Program& program, dse::Build build, c
     }
     const rip::DseSet set =
         rip::MakeDseSet(rom, code, stub, rip::KeptFiles(rom, hook_library->files, hook_library->partial), bugs);
-    for (const xsflib::KnownBug& bug : set.fixed_bugs)
-    {
-        std::fprintf(stderr, "fixed: %.*s\n", static_cast<int>(bug.description.size()), bug.description.data());
-    }
-    if (bugs != xsflib::KnownBugs() && set.fixed_bugs.empty())
-    {
-        std::fprintf(stderr, "warning: --fix-driver-bugs changes nothing: this game takes no fix\n");
-    }
+    ReportFixedBugs(set.fixed_bugs, bugs);
 
     const std::vector<rip::SetBoot>& set_boots = hook_library->boots;
     const std::size_t failed =
@@ -1471,7 +1536,7 @@ std::optional<ProgramSet> RipProgram(const Program& program, dse::Build build, c
 
             MiniSpec& mini = program_set.minis.emplace_back();
             mini.title = job.label;
-            mini.block = {set.start_word, rip::DseStartWords(job.start, library)};
+            mini.block = SongBlock(program.code, set, job.start, library);
             if (o.lengths)
             {
                 mini.timing = job.timing;
@@ -1481,6 +1546,7 @@ std::optional<ProgramSet> RipProgram(const Program& program, dse::Build build, c
 
     add_songs(false);
     const ntr::Rom set_rom = ntr::Rom::Parse(set.image);
+    std::map<uint32_t, std::size_t> stream_libraries; // the second library of each stream file
     for (const StreamJob& stream : streams)
     {
         MiniSpec& mini = program_set.minis.emplace_back();
@@ -1490,8 +1556,15 @@ std::optional<ProgramSet> RipProgram(const Program& program, dse::Build build, c
         {
             mini.timing = stream.timing;
         }
-        mini.libraries = {program_set.libraries.size()};
-        program_set.libraries.push_back({.title = stream.label, .block = StreamFileBlock(rom, set_rom, stream)});
+
+        const auto [file_library, added] =
+            stream_libraries.try_emplace(stream.stream.file_id, program_set.libraries.size());
+        if (added)
+        {
+            program_set.libraries.push_back({.title = stream.stream.label + ProgramSuffix(program),
+                                             .block = StreamFileBlock(rom, set_rom, stream)});
+        }
+        mini.libraries = {file_library->second};
     }
     add_songs(true);
 

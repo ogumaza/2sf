@@ -15,6 +15,7 @@
 
 #include "ntdlib/arm/assembler.h"
 #include "ntdlib/ntr/archive_player.h"
+#include "ntdlib/ntr/code.h"
 #include "ntdlib/ntr/machine.h"
 #include "ntdlib/ntr/rom.h"
 #include "ntdlib/ntr/snd/driver.h"
@@ -659,6 +660,42 @@ void TestRunMiniSounded()
 
 } // namespace
 
+// A set of a game whose row gives a hook (SdatCode::hook, such as an iNiS game's): the set branches to the stub from
+// the hook, and the update keeps the game's word. Without a hook the branch is at the update.
+void TestSetHook()
+{
+    SdatCode code;
+    const std::vector<uint8_t> image = FileReadsImage(1, 1, code);
+    const ntdlib::ntr::Rom rom = ntdlib::ntr::Rom::Parse(image);
+    const twosf::rip::SdatStub stub = twosf::rip::BuildSdatStub(code, 0, 0);
+    SdatCode hooked = code;
+    hooked.hook = twosf::testing::kArm9Base;
+    const auto word_at = [](const std::vector<uint8_t>& arm9, uint32_t address)
+    {
+        return xsflib::LoadLe32(&arm9[address - twosf::testing::kArm9Base]);
+    };
+    const auto set_arm9 = [&rom](const SdatCode& set_code, const twosf::rip::SdatStub& set_stub)
+    {
+        const twosf::rip::SdatSet set = twosf::rip::MakeSdatSet(rom, set_code, set_stub, {});
+        return ntdlib::ntr::UncompressedArm9(ntdlib::ntr::Rom::Parse(set.image));
+    };
+    const std::vector<uint8_t> game = ntdlib::ntr::UncompressedArm9(rom);
+
+    const std::vector<uint8_t> plain = set_arm9(code, stub);
+    const std::vector<uint8_t> with_hook = set_arm9(hooked, twosf::rip::BuildSdatStub(hooked, 0, 0));
+
+    // b stub, from the hook.
+    const uint32_t branch = 0xEA000000 | (((hooked.stub - hooked.hook - 8) >> 2) & 0x00FFFFFF);
+    Check(twosf::rip::HookAddress(code) == code.update && twosf::rip::HookAddress(hooked) == hooked.hook,
+          "the hook's address: the row's hook, or else the update");
+    Check(twosf::rip::HookWord(hooked) == branch, "the hook's word branches from the hook");
+    Check(word_at(plain, code.update) == twosf::rip::HookWord(code) &&
+              word_at(plain, hooked.hook) == word_at(game, hooked.hook),
+          "a set without a hook branches from the update");
+    Check(word_at(with_hook, hooked.hook) == branch && word_at(with_hook, code.update) == word_at(game, code.update),
+          "a set with a hook branches from the hook and keeps the update");
+}
+
 int main()
 {
     TestBootToHookWithBackup();
@@ -671,6 +708,7 @@ int main()
     TestRunMiniWithBackup();
     TestRunMiniFailsBeforeStart();
     TestRunMiniSounded();
+    TestSetHook();
 
     return xsflib::testing::Summary("sdat_boots");
 }

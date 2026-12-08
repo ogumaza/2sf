@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 #include "xsflib/bytes.h"
@@ -37,6 +38,26 @@ inline std::vector<uint8_t> SadlFile(uint8_t coding, uint8_t channels, uint32_t 
     for (uint8_t channel = 0; channel < channels; channel++)
     {
         std::copy(frame.begin(), frame.end(), file.begin() + kSadlDataStart + 16 * channel);
+    }
+
+    return file;
+}
+
+// A stream of SadlFile in IMA-ADPCM (`coding` 0x74 or 0x72), with the filter's cutoff `cutoff` and the decoder's first
+// state of each channel in `states`: the sample and the step index. The loop's states are the same.
+inline std::vector<uint8_t> SadlImaFile(uint8_t coding, uint32_t frames, const std::vector<uint8_t>& frame, bool loop,
+                                        uint32_t cutoff, const std::vector<std::pair<int16_t, uint8_t>>& states)
+{
+    const auto channels = static_cast<uint8_t>(states.size());
+    std::vector<uint8_t> file = SadlFile(coding, channels, frames, frame, loop);
+    xsflib::StoreLe32(&file[0x68], cutoff);
+    for (uint8_t channel = 0; channel < channels; channel++)
+    {
+        for (const uint32_t at : {0x80u + 4u * channel, 0x80u + 4u * (channels + channel)})
+        {
+            xsflib::StoreLe16(&file[at], static_cast<uint16_t>(states[channel].first));
+            file[at + 2] = states[channel].second;
+        }
     }
 
     return file;

@@ -4,8 +4,11 @@
 
 #include <cstddef>
 #include <cstdio>
+#include <span>
 #include <string>
 #include <string_view>
+
+#include "xsflib/known_bugs.h"
 
 namespace twosf::tools
 {
@@ -25,6 +28,19 @@ int RefuseGame(const std::string& input, const std::string& why)
 std::string CountOf(std::size_t count, std::string_view one, std::string_view many)
 {
     return std::to_string(count) + " " + std::string(count == 1 ? one : many);
+}
+
+void ReportFixedBugs(std::span<const xsflib::KnownBug> fixed, const xsflib::KnownBugs& bugs, std::string_view why)
+{
+    for (const xsflib::KnownBug& bug : fixed)
+    {
+        std::fprintf(stderr, "fixed: %.*s\n", static_cast<int>(bug.description.size()), bug.description.data());
+    }
+    if (bugs != xsflib::KnownBugs() && fixed.empty())
+    {
+        std::fprintf(stderr, "warning: --fix-driver-bugs changes nothing: %.*s\n", static_cast<int>(why.size()),
+                     why.data());
+    }
 }
 
 } // namespace twosf::tools

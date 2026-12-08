@@ -45,6 +45,12 @@ constexpr StubArgument Result()
     return {.kind = StubArgument::Kind::kResult};
 }
 
+// The address of the text that a call stub contains (BuildCallStub).
+constexpr StubArgument Text()
+{
+    return {.kind = StubArgument::Kind::kText};
+}
+
 constexpr StubArgument ArchiveNumber()
 {
     return {.kind = StubArgument::Kind::kArchive};

@@ -12,7 +12,9 @@
 #include <string_view>
 #include <vector>
 
+#include "ntdlib/ntr/code.h"
 #include "xsflib/bytes.h"
+#include "xsflib/known_bugs.h"
 
 namespace twosf::rip
 {
@@ -46,6 +48,42 @@ void ApplyPatch(std::span<uint8_t> arm9, uint32_t base, const GamePatch& patch)
     {
         xsflib::StoreLe32(at, patch.value);
     }
+}
+
+std::vector<xsflib::KnownBug> ApplyCodeFixes(std::span<uint8_t> arm9, uint32_t base,
+                                             std::span<const ntdlib::ntr::CodeFix> fixes, xsflib::KnownBugs bugs)
+{
+    std::vector<xsflib::KnownBug> fixed;
+    for (const ntdlib::ntr::CodeFix& fix : fixes)
+    {
+        if (bugs.Plays(*fix.bug))
+        {
+            continue;
+        }
+
+        for (const ntdlib::ntr::GameWord& word : fix.fixed)
+        {
+            if (word.overlay >= 0)
+            {
+                throw std::logic_error("a fix of a known bug changes an overlay's code");
+            }
+            if (!ntdlib::ntr::WordAt(arm9, base, word.address))
+            {
+                throw std::logic_error("a fix of a known bug changes a word outside the ARM9 binary");
+            }
+            xsflib::StoreLe32(&arm9[word.address - base], word.value);
+        }
+        const auto same = [&fix](const xsflib::KnownBug& bug)
+        {
+            return bug.id == fix.bug->id;
+        };
+        if (std::ranges::none_of(fixed, same))
+        {
+            fixed.push_back(*fix.bug);
+        }
+    }
+
+    return fixed;
 }
 
 uint32_t Branch(uint32_t address, uint32_t target)

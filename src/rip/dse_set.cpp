@@ -10,6 +10,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -22,6 +23,7 @@
 #include "ntdlib/ntr/machine.h"
 #include "ntdlib/ntr/main_memory.h"
 #include "ntdlib/ntr/sound.h"
+#include "xsflib/ascii.h"
 #include "xsflib/bytes.h"
 #include "xsflib/text.h"
 #include <zlib.h>
@@ -850,6 +852,102 @@ constexpr DseCode kNiNoKuni = {
     .channels_open = true,
 };
 
+// Nine Hours, Nine Persons, Nine Doors, North America: ARM code. NitroMain (0x02000C00) calls the start-up
+// (0x0200F7F8). The start-up builds the game's managers: the sound manager (0x020024F8, stored at 0x0234C858 by
+// 0x0200FA60), the sound object (0x0201985C, at 0x0234C814) and the data object (0x0204DD78), whose read of
+// etc/game_val.ini (0x0200FC30) sets the manager's levels of the music, the streams and the effects (the setter
+// 0x0200392C: 107, 107 and 119). It then makes the game's object (0x0202D7B4), runs the object's start-up and calls its
+// run at 0x0200FD60 (0x0202E60C, the loop of the game's frames). The run never returns. The hook replaces its call, and
+// the stub goes over the run: no code names the run but the object's table (0x020AC228). The game's VBlank handler
+// (0x02001230) wakes DSE's thread. The stub sleeps.
+//
+// The scripts' PlayBGM (0x02028D4C) calls the sound object's load (0x0201A4B0: the object, the name, and the game's
+// word of waits, 0x0234C7B0, that the load reads only where it holds a song) and its play (0x0201A6F0). The scripts
+// name a song ":M04_BGM_D_04". The load reads sound/m04_bgm_d_04.bgm (0x0201A598: the name after the colon, in lower
+// case) and calls the manager's load of the song and its bank from that file (0x02002CD0). The play calls the
+// manager's start (0x02002B98: the manager, the volume and the fade). That start gives DSE flags 4, the fade and the
+// volume × the manager's BGM level (+0x4B0) / 128. The stub sets the BGM level to 128 with the setter, calls the load,
+// then the start with DSE's volume of the song's state (kDseSongVolume): DSE gets that volume as it is. ntdlib's rows
+// (dse/game_starts.cpp) give the level of the game's volume. The setter pushes nothing. It and the other three
+// routines are checked by their first instructions.
+//
+// The scripts' PlayStream calls the manager's start of a stream (0x02003798: the manager, the name, the volume and the
+// fade). It opens sound/NAME.sad and gives the stream player the volume × the manager's stream level (+0x4B4) / 128.
+// The stub leaves the stream level at 107. The stream player gives the channels the square of its volume over 127
+// (0x0206EC40). A stream's states follow the songs' rule (ntdlib/dse/game_starts.cpp), a scene being a script file, by
+// the level that the channels play. Each kind starts its streams at their first state, the volume of most of their
+// scripts: BGM_EPILOGUE (aed3) and BGM_OPENING_LONG (aed2) 100, M09_BGM_E_05 70, M15_BGM_E_09 75 and M22_BGM_D_08 90.
+// INCINERATOR_FIRE_010, the incinerator's fire in the script bed4, is a sound effect at 127. Three streams have a
+// second state, in a kind after the first:
+//
+// - M17_BGM_E_11: 75 in a32b, a41d, aed1, b11b, bbad, bed3, c21b and m30a, and 80 in a42d, aed2 and ced1. The stream
+//   player gets 62 and 66, and the channels 30 and 34: 1.1 dB.
+// - M19_BGM_E_13: 127 in bed1, bed2, bed3, bed4, ced1 and m40a, and 120 in a01e, a12e, a42d, b12e and c31d. The stream
+//   player gets 106 and 100, and the channels 88 and 78: 1.0 dB. 110 in a42b is the level of one scene.
+// - M26_BGM_E_14: 60 in a11d, a12d, a21d, b31b, b32d, bed1 and m20a, and 65 in a32d, b21b, bed2 and c32b. The stream
+//   player gets 50 and 54, and the channels 19 and 22: 1.3 dB. 70 in aed1 is the level of one scene.
+//
+// A state's suffix gives the level whose DSE volume equals the stream player's (ntdlib::dse::LevelOfVolume), the scale
+// of the songs' suffixes. The sequence M17_BGM_E_11.bgm has the stream's name, and no script starts it.
+constexpr uint32_t kNineHoursManager = 0x0234C858;
+constexpr uint32_t kNineHoursPushArguments = 0xE92D000F;
+
+constexpr DseCall NineHoursStream(uint32_t volume)
+{
+    return {.routine = 0x02003798,
+            .arguments = {kNineHoursManager, kDseStreamName, volume, 0},
+            .loads = 0b0001,
+            .first_instruction = kNineHoursPushArguments};
+}
+
+constexpr DseStreamKind kNineHoursStreams[] = {
+    {.format = "sound/bgm_", .calls = {{NineHoursStream(100)}}, .name_prefix = ":"},
+    {.format = "sound/m09_", .calls = {{NineHoursStream(70)}}, .name_prefix = ":"},
+    {.format = "sound/m15_", .calls = {{NineHoursStream(75)}}, .name_prefix = ":"},
+    {.format = "sound/m17_", .calls = {{NineHoursStream(75)}}, .name_prefix = ":"},
+    {.format = "sound/m17_", .calls = {{NineHoursStream(80)}}, .name_prefix = ":", .state = "_LEVEL134"},
+    {.format = "sound/m19_", .calls = {{NineHoursStream(127)}}, .name_prefix = ":"},
+    {.format = "sound/m19_", .calls = {{NineHoursStream(120)}}, .name_prefix = ":", .state = "_LEVEL202"},
+    {.format = "sound/m22_", .calls = {{NineHoursStream(90)}}, .name_prefix = ":"},
+    {.format = "sound/m26_", .calls = {{NineHoursStream(60)}}, .name_prefix = ":"},
+    {.format = "sound/m26_", .calls = {{NineHoursStream(65)}}, .name_prefix = ":", .state = "_LEVEL109"},
+    {.format = "sound/incinerator_", .calls = {{NineHoursStream(127)}}, .name_prefix = ":", .effect = true},
+};
+
+constexpr std::string_view kNineHoursUnused[] = {":m17_bgm_e_11"};
+
+constexpr DseCode kNineHours = {
+    .game_code = "BSKE",
+    .hook = 0x0200FD60,
+    .hook_end = 0x0200FD78,
+    .stub = 0x0202E60C,
+    .stub_end = 0x0202E7F4,
+    .start = DseStartKind::kCalls,
+    .sleep = 0x0207D7C4,
+    .load_bank = 0x0206B83C,
+    .load_song = 0x0206BED4,
+    .start_song = 0x0206C010,
+    .stop_song = 0x0206C0F0,
+    .volume_in_parameters = true,
+    .bgm_format = "sound/m",
+    .song_name_prefix = ":",
+    .unused_songs = kNineHoursUnused,
+    .calls = {{{.routine = 0x0200392C,
+                .arguments = {kNineHoursManager, 128, 128, 128},
+                .loads = 0b0001,
+                .first_instruction = 0xE58014B0},
+               {.routine = 0x0201A4B0,
+                .arguments = {0x0234C814, kDseStreamName, 0x0234C7B0, 0},
+                .loads = 0b0001,
+                .first_instruction = kNineHoursPushArguments},
+               {.routine = 0x02002B98,
+                .arguments = {kNineHoursManager, kDseSongVolume, 0, 0},
+                .registers = 3,
+                .loads = 0b0001,
+                .first_instruction = kNineHoursPushArguments}}},
+    .streams = kNineHoursStreams,
+};
+
 constexpr DseCode kGames[] = {kExplorersOfSky,
                               kExplorersOfTime,
                               kExplorersOfDarkness,
@@ -867,7 +965,8 @@ constexpr DseCode kGames[] = {kExplorersOfSky,
                               kLuminousArc3,
                               kLuminousArc,
                               kSomaBringer,
-                              kNiNoKuni};
+                              kNiNoKuni,
+                              kNineHours};
 
 // The second programs of the games of kGames.
 constexpr DseProgram kPrograms[] = {{.name = "ll", .code = kLayton4LondonLife}};
@@ -999,7 +1098,14 @@ const ntr::LoadedCode* CodeWith(std::span<const ntr::LoadedCode> loaded, uint32_
 
 bool ListsDseGame(std::string_view game_code)
 {
-    return std::ranges::find(kGames, game_code, &DseCode::game_code) != std::end(kGames);
+    return DseTableRow(game_code) != nullptr;
+}
+
+const DseCode* DseTableRow(std::string_view game_code)
+{
+    const auto row = std::ranges::find(kGames, game_code, &DseCode::game_code);
+
+    return row != std::end(kGames) ? &*row : nullptr;
 }
 
 bool HasSongLoader(const DseCode& code)
@@ -1016,10 +1122,17 @@ bool DseTakesLevel(const DseCode& code)
 {
     const auto takes = [](const DseCall& call)
     {
-        return std::ranges::find(call.arguments, kDseSongLevel) != call.arguments.end();
+        return std::ranges::any_of(
+            call.arguments, [](uint32_t argument) { return argument == kDseSongLevel || argument == kDseSongVolume; });
     };
 
     return code.play_bgm_level != 0 || std::ranges::any_of(code.calls, takes);
+}
+
+bool DseStartsSongsByName(const DseCode& code)
+{
+    return code.start == DseStartKind::kCalls && !HasSongLoader(code) && code.bgm_format != nullptr &&
+           std::string_view(code.bgm_format).find('%') == std::string_view::npos;
 }
 
 std::vector<uint32_t> DseDriverRoutines(const DseCode& game)
@@ -1343,6 +1456,30 @@ DseLimits ReadDseLimits(const ntr::Rom& rom, const DseCode& code)
 std::optional<DseStart> DseStartOf(const DseCode& code, const DseLimits& limits, const std::string& path)
 {
     const bool inside = code.start == DseStartKind::kCalls;
+
+    // A song by name: the name of the file in the folder that contains the song.
+    if (DseStartsSongsByName(code))
+    {
+        const std::string_view folder = code.bgm_format;
+        const std::size_t end = path.find('/', folder.size());
+        if (!path.starts_with(folder) || end == std::string::npos)
+        {
+            return std::nullopt;
+        }
+
+        const std::string file = path.substr(0, end);
+        const std::size_t first = file.rfind('/') + 1;
+        const std::size_t dot = file.rfind('.');
+        const std::size_t last = dot == std::string::npos || dot < first ? file.size() : dot;
+        const std::string name = code.song_name_prefix + file.substr(first, last - first);
+        if (name.size() >= kDseNameBytes)
+        {
+            return std::nullopt;
+        }
+
+        return DseStart{.name = name};
+    }
+
     const auto find = [&](const char* format, uint32_t first, uint32_t last) -> std::optional<uint32_t>
     {
         if (format == nullptr)
@@ -1380,12 +1517,14 @@ std::optional<DseStart> DseStartOf(const DseCode& code, const DseLimits& limits,
 
 std::vector<DseStream> DseStreams(const ntr::Rom& rom, const DseCode& code)
 {
-    // A stream belongs to the first kind that reaches it.
+    // A stream belongs to the first kind that reaches it. A kind with a state takes only streams that an earlier kind
+    // took.
     std::vector<DseStream> streams;
     std::set<uint32_t> taken;
     for (std::size_t kind = 0; kind < code.streams.size(); kind++)
     {
         const DseStreamKind& stream_kind = code.streams[kind];
+        const bool second_state = *stream_kind.state != '\0';
         std::vector<DseStream> found;
         for (const ntr::RomFile& file : rom.Files())
         {
@@ -1393,8 +1532,8 @@ std::vector<DseStream> DseStreams(const ntr::Rom& rom, const DseCode& code)
             const std::string file_name = file.path.substr(slash + 1);
             const std::size_t dot = file_name.rfind('.');
             const std::string label = file_name.substr(0, dot);
-            if (dot == std::string::npos || file_name.substr(dot) != ".SAD" || taken.contains(file.id) ||
-                !ReadSadlHeader(rom.FileData(file.id)))
+            if (dot == std::string::npos || xsflib::AsciiUpper(file_name.substr(dot)) != ".SAD" ||
+                taken.contains(file.id) != second_state || !ReadSadlHeader(rom.FileData(file.id)))
             {
                 continue;
             }
@@ -1403,8 +1542,12 @@ std::vector<DseStream> DseStreams(const ntr::Rom& rom, const DseCode& code)
             {
                 if (file.path.starts_with(stream_kind.format) && file_name.size() < kDseNameBytes)
                 {
-                    found.push_back(
-                        {.path = file.path, .file_id = file.id, .kind = kind, .name = file_name, .label = label});
+                    found.push_back({.path = file.path,
+                                     .file_id = file.id,
+                                     .kind = kind,
+                                     .name = file_name,
+                                     .label = label,
+                                     .state = stream_kind.state});
                 }
                 continue;
             }
@@ -1414,8 +1557,13 @@ std::vector<DseStream> DseStreams(const ntr::Rom& rom, const DseCode& code)
                 const std::string name = stream_kind.name_prefix + label;
                 if (file.path.starts_with(stream_kind.format) && name.size() < kDseNameBytes)
                 {
-                    found.push_back(
-                        {.path = file.path, .file_id = file.id, .kind = kind, .name = name, .label = label});
+                    found.push_back({.path = file.path,
+                                     .file_id = file.id,
+                                     .kind = kind,
+                                     .name = name,
+                                     .label = label,
+                                     .effect = stream_kind.effect,
+                                     .state = stream_kind.state});
                 }
                 continue;
             }
@@ -1435,17 +1583,33 @@ std::vector<DseStream> DseStreams(const ntr::Rom& rom, const DseCode& code)
                                      .kind = kind,
                                      .number = number,
                                      .label = label,
-                                     .effect = std::ranges::any_of(stream_kind.effects, has)});
+                                     .effect = std::ranges::any_of(stream_kind.effects, has),
+                                     .state = stream_kind.state});
                     break;
                 }
             }
         }
         std::ranges::sort(found, {}, &DseStream::path);
+        if (!second_state)
+        {
+            for (const DseStream& stream : found)
+            {
+                taken.insert(stream.file_id);
+            }
+            streams.insert(streams.end(), found.begin(), found.end());
+            continue;
+        }
+
+        // A stream's second state follows the streams of its file.
         for (const DseStream& stream : found)
         {
-            taken.insert(stream.file_id);
+            const auto same_file = [&stream](const DseStream& other)
+            {
+                return other.file_id == stream.file_id;
+            };
+            const auto last = std::ranges::find_if(streams.rbegin(), streams.rend(), same_file);
+            streams.insert(last.base(), stream);
         }
-        streams.insert(streams.end(), found.begin(), found.end());
     }
 
     // The sound effects go after the music.
@@ -1825,10 +1989,32 @@ constexpr int kCallsLevelField = 8;
 constexpr int kCallsChangeField = 12;
 constexpr int kCallsFramesField = 16;
 
+// DSE's start of a song at `level` (ntdlib::dse::StartOf).
+ntdlib::dse::StartParameters StartAtLevel(uint32_t level)
+{
+    return ntdlib::dse::StartOf({.level = static_cast<int>(level)});
+}
+
+// The word of the level in the data of a stub of kCalls for `start`: DSE's volume at the start's level where a call
+// takes kDseSongVolume, or else the level.
+uint32_t LevelWord(const DseCode& code, const DseStart& start)
+{
+    const auto volume = [](const DseCall& call)
+    {
+        return std::ranges::find(call.arguments, kDseSongVolume) != call.arguments.end();
+    };
+    if (!std::ranges::any_of(code.calls, volume))
+    {
+        return start.level;
+    }
+
+    return static_cast<uint32_t>(StartAtLevel(start.level).volume);
+}
+
 // The calls of `calls` whose routines aren't 0, each with its words of 0 on the stack and its arguments: the word at
-// `data` plus the call's base for kDseSongNumber, the level at `data` for kDseSongLevel, the change's volume and frames
-// at `data` for kDseChangeVolume and kDseChangeFrames, the address of the label `name` for kDseStreamName, and the word
-// at the address for an argument that the call loads.
+// `data` plus the call's base for kDseSongNumber, the level at `data` for kDseSongLevel and kDseSongVolume (LevelWord),
+// the change's volume and frames at `data` for kDseChangeVolume and kDseChangeFrames, the address of the label `name`
+// for kDseStreamName, and the word at the address for an argument that the call loads.
 void MakeCalls(arm::ArmAssembler& a, std::span<const DseCall> calls, int data, int name)
 {
     constexpr int kScratch = 12;
@@ -1868,7 +2054,7 @@ void MakeCalls(arm::ArmAssembler& a, std::span<const DseCall> calls, int data, i
                     a.SubRegister(rd, rd, kScratch);
                 }
             }
-            else if (call.arguments[r] == kDseSongLevel && !literal)
+            else if ((call.arguments[r] == kDseSongLevel || call.arguments[r] == kDseSongVolume) && !literal)
             {
                 a.LoadAddress(kScratch, data);
                 a.Ldr(rd, kScratch, kCallsLevelField);
@@ -1976,9 +2162,11 @@ DseStub BuildCallsStub(const DseCode& code, const DseStart& start)
         a.Word(start.me ? 1 : 0);
     }
 
+    // One word serves kDseSongLevel and kDseSongVolume: the level, or DSE's volume at the level for a game whose calls
+    // take the volume (LevelWord). No game's calls take both.
     if (level || change)
     {
-        a.Word(start.level);
+        a.Word(LevelWord(code, start));
     }
 
     if (change)
@@ -1987,7 +2175,7 @@ DseStub BuildCallsStub(const DseCode& code, const DseStart& start)
         a.Word(start.change ? static_cast<uint32_t>(start.change->frames) : 0);
     }
 
-    // A stream's name, where a call passes it.
+    // The name of a stream or of a song, where a call passes it.
     a.Bind(name);
     if (!start.name.empty())
     {
@@ -2131,8 +2319,7 @@ DseStub BuildLoaderStub(const DseCode& code, const DseStart& start)
     }
     a.Word(0);
     a.Word(0);
-    const ntdlib::dse::StartParameters parameters =
-        ntdlib::dse::StartOf({.suffix = "", .level = static_cast<int>(start.level)});
+    const ntdlib::dse::StartParameters parameters = StartAtLevel(start.level);
     a.Word(parameters.flags);
     a.Word(0);
     a.Word(0);
@@ -2586,29 +2773,8 @@ DseSet MakeDseSet(const ntr::Rom& rom, const DseCode& code, const DseStub& stub,
 
     // The fixes of the driver's known bugs that the set doesn't play.
     DseSet set;
-    if (bugs != xsflib::KnownBugs())
-    {
-        for (const ntdlib::dse::CodeFix& fix : ntdlib::dse::CodeFixesOf({.address = base, .bytes = parts.arm9}))
-        {
-            if (bugs.Plays(*fix.bug))
-            {
-                continue;
-            }
-
-            for (const ntr::GameWord& word : fix.fixed)
-            {
-                xsflib::StoreLe32(&parts.arm9[word.address - base], word.value);
-            }
-            const auto same = [&fix](const xsflib::KnownBug& bug)
-            {
-                return bug.id == fix.bug->id;
-            };
-            if (std::ranges::none_of(set.fixed_bugs, same))
-            {
-                set.fixed_bugs.push_back(*fix.bug);
-            }
-        }
-    }
+    set.fixed_bugs =
+        ApplyCodeFixes(parts.arm9, base, ntdlib::dse::CodeFixesOf({.address = base, .bytes = parts.arm9}), bugs);
 
     set.image = ntr::WriteCompactImage(rom, parts);
     if (overlay == nullptr)
@@ -2729,7 +2895,7 @@ DseMiniRun RunDseMini(std::span<const uint8_t> image, const DseCode& code, uint6
     };
     const auto check_volume = [&](const char* what, uint32_t volume, int level)
     {
-        const auto expected = static_cast<uint32_t>(ntdlib::dse::StartOf({.suffix = "", .level = level}).volume);
+        const auto expected = static_cast<uint32_t>(StartAtLevel(static_cast<uint32_t>(level)).volume);
         if (volume != expected)
         {
             fail(std::string(what) + " the volume " + std::to_string(volume) + ", and the level " +

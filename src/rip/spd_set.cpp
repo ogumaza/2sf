@@ -50,7 +50,7 @@ constexpr std::array kAspeWords = {
 };
 
 constexpr SpdCode kSuperPrincessPeach = {
-    .game_code = "ASPE",
+    .code = "ASPE",
     .hook = 0x02000BEC,
     .hook_end = 0x02000C74,
     .load_set_b = 0x020C9F9C,
@@ -69,25 +69,29 @@ constexpr uint32_t kVBlankIntrWait = 5;
 
 bool ListsSpdGame(std::string_view game_code)
 {
-    return std::ranges::find(kGames, game_code, &SpdCode::game_code) != std::end(kGames);
+    return std::ranges::find(kGames, game_code, &SpdCode::code) != std::end(kGames);
 }
 
 std::optional<SpdCode> FindSpdCode(const ntr::Rom& rom, std::string& error)
 {
-    const auto game = std::ranges::find(kGames, std::string_view(rom.Header().game_code), &SpdCode::game_code);
-    if (game == std::end(kGames))
+    const auto words_of = [](const SpdCode& row)
+    {
+        return row.words;
+    };
+    const ntr::GameRowMatch<SpdCode> match = ntr::MatchGameRow(std::span<const SpdCode>(kGames), rom, words_of);
+    if (match.row)
+    {
+        return *match.row;
+    }
+
+    if (!match.missing)
     {
         error = "2sfrip has no table of this game's routines for Nintendo SPD's driver";
         return std::nullopt;
     }
 
-    if (const std::optional<ntr::GameWord> missing = ntr::MissingWord(ntr::Arm9Code(rom), game->words))
-    {
-        error = "the game's code at " + xsflib::Hex(missing->address, 8, true) + " isn't what 2sfrip expects";
-        return std::nullopt;
-    }
-
-    return *game;
+    error = "the game's code at " + xsflib::Hex(match.missing->address, 8, true) + " isn't what 2sfrip expects";
+    return std::nullopt;
 }
 
 SpdStub BuildSpdStub(const SpdCode& code, const SpdStart& start)

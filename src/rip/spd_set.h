@@ -38,7 +38,7 @@ namespace twosf::rip
 // static part.
 struct SpdCode
 {
-    std::string_view game_code;
+    std::string_view code; // the cartridge's game code
 
     // The hook, and the end of the code after it that a set never runs: the start of the function's literal pool.
     uint32_t hook = 0;

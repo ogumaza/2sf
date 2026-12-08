@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 // Tests the stubs of a set for a game on the SDK's sound archive player (rip/sdat_set.h) on ntdlib's ARM interpreter:
-// the load, with and without the loader and with a restart, the start, and each frame's wait and update; a game's
-// starts of a BGM and of an ME and its wait; the start of a stream, the SDK's or a game's stream manager's; the calls
-// of a state that plays on, an effect's block and the size of the start blocks; and the instructions that the hook may
-// move.
+// the load, with and without the loader and with a restart of one sequence or of every one, the start, and each frame's
+// wait and update; a game's starts of a BGM and of an ME and its wait; the start of a stream, the SDK's or a game's
+// stream manager's; the calls of a state that plays on, an effect's block and the size of the start blocks; and the
+// instructions that the hook may move.
 
 #include <algorithm>
 #include <array>
@@ -16,6 +16,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -69,7 +70,8 @@ struct Calls
     uint32_t handle_word = 0xFFFFFFFF; // the handle's word as the start sees it
     uint32_t start_sound = 0;
     uint32_t r4_after_update = 0;
-    uint32_t restart_arg = 0xFFFFFFFF; // the argument of the restart's routine at the load, or none
+    uint32_t restart_arg = 0xFFFFFFFF;    // the restart routine's r0 at the load, or none
+    uint32_t restart_second = 0xFFFFFFFF; // the restart routine's r1 at the load, or none
 };
 
 // Runs the stub of `code`, entered from the update as the hook does, up to its second wait.
@@ -88,10 +90,13 @@ Calls RunStub(const SdatCode& code, uint32_t heap, uint32_t sound)
     }
     if (code.restart)
     {
-        // The restart's routine stores its argument 12 bytes after its start: str r0, [pc, #4], then bx lr.
-        xsflib::StoreLe32(memory.At(code.restart->routine), 0xE58F0004);
-        xsflib::StoreLe32(memory.At(code.restart->routine + 4), kReturn);
-        xsflib::StoreLe32(memory.At(code.restart->routine + 12), 0xFFFFFFFF);
+        // The restart's routine stores r0 and r1 16 and 20 bytes after its start: str r0, [pc, #8], str r1, [pc, #8],
+        // then bx lr.
+        xsflib::StoreLe32(memory.At(code.restart->routine), 0xE58F0008);
+        xsflib::StoreLe32(memory.At(code.restart->routine + 4), 0xE58F1008);
+        xsflib::StoreLe32(memory.At(code.restart->routine + 8), kReturn);
+        xsflib::StoreLe32(memory.At(code.restart->routine + 16), 0xFFFFFFFF);
+        xsflib::StoreLe32(memory.At(code.restart->routine + 20), 0xFFFFFFFF);
     }
     xsflib::StoreLe32(memory.At(code.update), 0xEA000000); // the hook's branch, never run here
     xsflib::StoreLe32(memory.At(code.update + 4), kPop);
@@ -117,16 +122,17 @@ Calls RunStub(const SdatCode& code, uint32_t heap, uint32_t sound)
     {
         run_to(*code.loader, "loader");
         calls.load_args = {cpu.Reg(0), cpu.Reg(1)};
-        if (code.restart)
-        {
-            calls.restart_arg = xsflib::LoadLe32(memory.At(code.restart->routine + 12));
-        }
     }
     else
     {
         run_to(code.load, "load");
         calls.load_args = {cpu.Reg(0), cpu.Reg(1), cpu.Reg(2), cpu.Reg(3)};
         calls.load_stacked = xsflib::LoadLe32(memory.At(cpu.Reg(13)));
+    }
+    if (code.restart)
+    {
+        calls.restart_arg = xsflib::LoadLe32(memory.At(code.restart->routine + 16));
+        calls.restart_second = xsflib::LoadLe32(memory.At(code.restart->routine + 20));
     }
 
     run_to(code.start, "start");
@@ -177,6 +183,19 @@ void TestStub()
     const Calls not_restarted = RunStub(with_restart, kHeap, 85);
     Check(Order(not_restarted) == "loader start wait update wait" && not_restarted.restart_arg == 0xFFFFFFFF,
           "another sequence: no restart");
+
+    // A restart before every sequence, with a second argument in r1, as Ouendan's set-up of its sound with the
+    // tutorial's heap.
+    SdatCode every = TestCode(false);
+    every.restart = twosf::rip::SoundRestart{.routine = kBase + 0x160, .second_argument = 0x180000};
+    for (const uint32_t sequence : {0u, 7u})
+    {
+        const Calls each = RunStub(every, kHeap, sequence);
+        Check(Order(each) == "load start wait update wait" && each.restart_arg == 0 && each.restart_second == 0x180000,
+              "every sequence: the start-up with both arguments, before the load");
+        Check(each.load_args == std::vector<uint32_t>{sequence, 0xFF, kHeap, 1} && each.start_sound == sequence,
+              "after the restart of every sequence, the load and the start");
+    }
 
     const Calls plain = RunStub(TestCode(false), kHeap, 7);
     Check(Order(plain) == "load start wait update wait", "without a loader, the load");
@@ -438,6 +457,19 @@ std::vector<std::string> RunOrder(Memory& memory, uint32_t entry, std::size_t co
     return order;
 }
 
+// The set-up of a call stub's test: the test code with a stub's room, and memory with the routines `routines`, the wait
+// and the update (PlaceRoutines).
+struct CallStubBench
+{
+    explicit CallStubBench(std::span<const uint32_t> routines)
+    {
+        PlaceRoutines(memory, code, routines);
+    }
+
+    SdatCode code = TestCode(true);
+    Memory memory;
+};
+
 // A stub with a frame routine (BuildCallStub): the play routine once with the argument, then each frame the wait and
 // the game's frame routine, whose call of the update the hook brings back to the stub. The stub then runs the update
 // and returns to the frame routine. The test's frame routine pushes r4 and lr, calls the update and pops them.
@@ -446,9 +478,9 @@ void TestCallStubWithFrameRoutine()
     constexpr uint32_t kPlay = kBase + 0x200;
     constexpr uint32_t kFrame = kBase + 0x210;
     constexpr uint32_t kAfterUpdate = kFrame + 8;
-    const SdatCode code = TestCode(true);
-    Memory memory;
-    PlaceRoutines(memory, code, std::vector<uint32_t>{kPlay});
+    CallStubBench bench(std::vector<uint32_t>{kPlay});
+    const SdatCode& code = bench.code;
+    Memory& memory = bench.memory;
     const auto branch = [](uint32_t from, uint32_t to)
     {
         return 0xEA000000 | (((to - from - 8) >> 2) & 0x00FFFFFF);
@@ -497,15 +529,15 @@ void TestCallStubWithRunner()
     constexpr uint32_t kRunner = kBase + 0x210;
     constexpr uint32_t kWord = kBase + 0x300;
     constexpr uint32_t kFrameTime = 16715;
-    const SdatCode code = TestCode(true);
-    Memory memory;
-    PlaceRoutines(memory, code, std::vector<uint32_t>{kPlay, kRunner});
+    CallStubBench bench(std::vector<uint32_t>{kPlay, kRunner});
+    const SdatCode& code = bench.code;
+    Memory& memory = bench.memory;
     xsflib::StoreLe32(memory.At(kWord), 0xFFFFFFFF);
 
     const std::array<uint32_t, 4> arguments = {0x7520122D, 500000, 0, 0xFFFFFFFF};
     const twosf::rip::StubCall call = twosf::rip::MakeCall(
         kPlay, {Constant(arguments[0]), Constant(arguments[1]), Constant(0), twosf::rip::WordOf(kWord)});
-    const twosf::rip::FrameRoutine runner{.routine = kRunner, .argument = kFrameTime, .calls_update = false};
+    const twosf::rip::FrameRoutine runner{.routine = kRunner, .argument = Constant(kFrameTime), .calls_update = false};
     const twosf::rip::SdatStub stub = twosf::rip::BuildCallStub(code, call, runner);
     bool threw = false;
     try
@@ -545,6 +577,147 @@ void TestCallStubWithRunner()
     Check(std::ranges::equal(play_args, arguments), "the play routine takes the 4 arguments");
     Check(runner_args == std::vector<uint32_t>(3, kFrameTime), "the runner takes the frame's time");
     Check(threw, "no call stub with a sound");
+}
+
+// A stub of several calls whose frame waits last (an iNiS game's): the allocator with the object's size, the
+// constructor with the allocator's result, the request with the constructor's result, a constant path, two constants
+// and a fifth argument on the stack, then each frame the frame routine with the word that holds the object, the
+// update and the wait.
+void TestCallStubWithCallsAndWaitLast()
+{
+    using twosf::rip::Constant;
+    using twosf::rip::Result;
+    constexpr uint32_t kAllocate = kBase + 0x200;
+    constexpr uint32_t kConstruct = kBase + 0x210;
+    constexpr uint32_t kRequest = kBase + 0x220;
+    constexpr uint32_t kFrame = kBase + 0x230;
+    constexpr uint32_t kObjectWord = kBase + 0x300;
+    constexpr uint32_t kPath = kBase + 0x310;
+    constexpr uint32_t kObject = 0x0234ABC0;
+    CallStubBench bench(std::vector<uint32_t>{kAllocate, kConstruct, kRequest, kFrame});
+    const SdatCode& code = bench.code;
+    Memory& memory = bench.memory;
+    constexpr uint32_t kLoadObject = 0xE59F0000; // ldr r0, [pc]
+    xsflib::StoreLe32(memory.At(kAllocate), kLoadObject);
+    xsflib::StoreLe32(memory.At(kAllocate + 8), kObject);
+    xsflib::StoreLe32(memory.At(kConstruct), 0xE2800004); // add r0, r0, #4
+    xsflib::StoreLe32(memory.At(kObjectWord), kObject + 4);
+
+    const std::array calls = {
+        twosf::rip::MakeCall(kAllocate, {Constant(48)}), twosf::rip::MakeCall(kConstruct, {Result()}),
+        twosf::rip::MakeCall(kRequest, {Result(), Constant(kPath), Constant(1), Constant(0), Constant(0x55)})};
+    const twosf::rip::FrameRoutine frame{
+        .routine = kFrame, .argument = twosf::rip::WordOf(kObjectWord), .calls_update = false, .wait_last = true};
+    const twosf::rip::SdatStub stub = twosf::rip::BuildCallStub(code, calls, frame);
+    Check(stub.bytes.size() <= code.stub_end - code.stub, "the stub of three calls fits");
+    std::memcpy(memory.At(code.stub), stub.bytes.data(), stub.bytes.size());
+
+    std::vector<std::vector<uint32_t>> args;
+    const auto name = [&](const arm::Cpu& cpu) -> std::string
+    {
+        const uint32_t pc = cpu.Pc();
+        if (pc == kAllocate || pc == kConstruct || pc == kFrame)
+        {
+            args.push_back({cpu.Reg(0)});
+            return pc == kAllocate ? "allocate" : pc == kConstruct ? "construct" : "frame";
+        }
+        if (pc == kRequest)
+        {
+            args.push_back({cpu.Reg(0), cpu.Reg(1), cpu.Reg(2), cpu.Reg(3), xsflib::LoadLe32(memory.At(cpu.Reg(13)))});
+            return "request";
+        }
+        return pc == code.wait ? "wait" : pc == code.update + 4 ? "update" : "";
+    };
+    const std::vector<std::string> order = RunOrder(memory, code.stub, 9, name);
+
+    const std::vector<std::string> kExpected = {"allocate", "construct", "request", "frame", "update",
+                                                "wait",     "frame",     "update",  "wait"};
+    Check(order == kExpected, "the three calls once, then the frame routine, the update and the wait each frame");
+    const std::vector<std::vector<uint32_t>> kArgs = {
+        {48}, {kObject}, {kObject + 4, kPath, 1, 0, 0x55}, {kObject + 4}, {kObject + 4}};
+    Check(args == kArgs, "each call's arguments, the results, the fifth on the stack, and the frame's word");
+}
+
+// A call stub with a text (BuildCallStub), with each form of frame: none, a frame routine that doesn't call the update,
+// and one that does. The request's path is the address of the text in the stub, and the text ends with a 0 there. The
+// text takes 16 bytes of the stub: its 12 bytes and a word of zeros. A text's address in a call stub without a text,
+// and in a state's list, throws.
+void TestCallStubText()
+{
+    using twosf::rip::Constant;
+    using twosf::rip::Result;
+    using twosf::rip::Text;
+    constexpr uint32_t kAllocate = kBase + 0x200;
+    constexpr uint32_t kConstruct = kBase + 0x210;
+    constexpr uint32_t kRequest = kBase + 0x220;
+    constexpr uint32_t kFrame = kBase + 0x230;
+    constexpr uint32_t kObjectWord = kBase + 0x300;
+    constexpr std::string_view kPath = "data/bgm/OS1"; // a word's length: the 0 takes a word of its own
+    const auto calls_with = [](twosf::rip::StubArgument path)
+    {
+        return std::vector{twosf::rip::MakeCall(kAllocate, {Constant(48)}),
+                           twosf::rip::MakeCall(kConstruct, {Result()}),
+                           twosf::rip::MakeCall(kRequest, {Result(), path, Constant(1), Constant(0), Constant(0)})};
+    };
+    const std::vector<std::pair<std::string, std::optional<twosf::rip::FrameRoutine>>> frames = {
+        {"no frame routine", std::nullopt},
+        {"a frame routine that doesn't call the update",
+         twosf::rip::FrameRoutine{
+             .routine = kFrame, .argument = twosf::rip::WordOf(kObjectWord), .calls_update = false, .wait_last = true}},
+        {"a frame routine that calls the update",
+         twosf::rip::FrameRoutine{
+             .routine = kFrame, .argument = twosf::rip::WordOf(kObjectWord), .calls_update = true}}};
+
+    for (const auto& [name, frame] : frames)
+    {
+        CallStubBench bench(std::vector<uint32_t>{kAllocate, kConstruct, kRequest, kFrame});
+        const SdatCode& code = bench.code;
+        Memory& memory = bench.memory;
+        const twosf::rip::SdatStub stub = twosf::rip::BuildCallStub(code, calls_with(Text()), frame, kPath);
+        // A constant that takes a literal, as the text's address does.
+        const twosf::rip::SdatStub constant =
+            twosf::rip::BuildCallStub(code, calls_with(Constant(kBase + 0x311)), frame);
+        std::memset(memory.At(code.stub), 0xFF, code.stub_end - code.stub);
+        std::memcpy(memory.At(code.stub), stub.bytes.data(), stub.bytes.size());
+
+        uint32_t path = 0;
+        RunOrder(memory, code.stub, 1,
+                 [&path](const arm::Cpu& cpu) -> std::string
+                 {
+                     path = cpu.Pc() == kRequest ? cpu.Reg(1) : path;
+                     return cpu.Pc() == kRequest ? "request" : "";
+                 });
+        const bool in_stub = path >= code.stub && path < code.stub + stub.bytes.size();
+        const char* at = in_stub ? reinterpret_cast<const char*>(memory.At(path)) : "";
+        const std::string text(at, strnlen(at, 2 * kPath.size()));
+
+        Check(in_stub && text == kPath, name + ": the request's path is the stub's text, with its 0: \"" + text + "\"");
+        Check(stub.bytes.size() == constant.bytes.size() + 16,
+              name + ": the text takes its bytes and a word of zeros: " + std::to_string(stub.bytes.size()) + " and " +
+                  std::to_string(constant.bytes.size()) + " bytes");
+    }
+
+    const auto refused = [](const std::function<void()>& build)
+    {
+        try
+        {
+            build();
+        }
+        catch (const std::logic_error&)
+        {
+            return true;
+        }
+
+        return false;
+    };
+    const SdatCode code = TestCode(true);
+    Check(refused([&] { twosf::rip::BuildCallStub(code, calls_with(Text())); }),
+          "a text's address in a call stub without a text");
+    SdatCode state_code = GameStubCode();
+    state_code.game_start->states.push_back(
+        {.label = "SEQ_T", .suffix = "", .calls = {{.routine = kBgmStart, .arguments = {Text()}, .count = 1}}});
+    Check(refused([&] { twosf::rip::StartBlock(state_code, 5, 0, twosf::rip::StatesOf(state_code, "SEQ_T").front()); }),
+          "a text's address in a state's list");
 }
 
 // Runs the stream's stub of `code`, a game whose stream manager starts its streams, for `stream`, up to its second
@@ -952,6 +1125,8 @@ int main()
     TestStreamStub();
     TestCallStubWithFrameRoutine();
     TestCallStubWithRunner();
+    TestCallStubWithCallsAndWaitLast();
+    TestCallStubText();
     TestManagerStreamStub();
     TestResultArgument();
     TestRelocatable();

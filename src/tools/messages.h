@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: MIT
 
-// The messages that 2sfrip's rips of every driver print: a refusal, a count with its noun, and the minis that fail
-// their runs. RunMiniJobs runs the minis and prints those that fail.
+// The messages that 2sfrip's rips of every driver print: a refusal, a count with its noun, the known bugs that a set
+// fixes, and the minis that fail their runs. RunMiniJobs runs the minis and prints those that fail.
 
 #pragma once
 
 #include <cstddef>
 #include <cstdio>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "xsflib/cli/length_analysis.h"
+#include "xsflib/known_bugs.h"
 
 namespace twosf::tools
 {
@@ -25,6 +27,11 @@ int RefuseGame(const std::string& input, const std::string& why);
 // `count` and the noun for it, for a message: `one` for a count of 1 and `many` for any other, such as "1 file" or
 // "3 files".
 std::string CountOf(std::size_t count, std::string_view one, std::string_view many);
+
+// Prints "fixed: <description>" for each of `fixed`, the known bugs that a set fixes. When `bugs` asks for fixes and
+// `fixed` is empty, prints the warning that --fix-driver-bugs changes nothing, with `why`.
+void ReportFixedBugs(std::span<const xsflib::KnownBug> fixed, const xsflib::KnownBugs& bugs,
+                     std::string_view why = "this game takes no fix");
 
 // Prints the error of each of `jobs` that has one, after the job's label. A job has a `label` and an optional `error`.
 // Returns the number of jobs with an error.

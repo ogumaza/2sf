@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 // Tests the streams of Procyon Studio's stream player (rip/sadl.h): the header and the files that it refuses, the
-// samples and the loop, the samples that each build of the decoder writes at both rates, and whether a stream has
-// sound.
+// samples and the loop, the samples that each build of the decoder writes at both rates, the IMA-ADPCM codings, and
+// whether a stream has sound.
 
 #include "rip/sadl.h"
 
@@ -23,6 +23,7 @@ using twosf::rip::SadlBuild;
 using twosf::rip::SadlHeader;
 using twosf::testing::kSadlDataStart;
 using twosf::testing::SadlFile;
+using twosf::testing::SadlImaFile;
 using xsflib::testing::Check;
 
 // A frame with the filter 1 (60/64 of the previous sample) and a shift of 0: the values 1, 0, -1, then zeros. Each
@@ -55,7 +56,7 @@ void TestHeader()
         return !twosf::rip::ReadSadlHeader(file);
     };
     Check(refused(0, 'S'), "another magic word");
-    Check(refused(0x33, 0x74), "IMA-ADPCM");
+    Check(refused(0x33, 0xE4), "a coding that 2sf doesn't read");
     Check(refused(0x32, 3), "three channels");
     Check(refused(0x3A, 32), "frames of 32 bytes");
     Check(refused(0x41, 0x10), "data past the file's end");
@@ -68,6 +69,20 @@ void TestHeader()
           "a file shorter than the header");
 }
 
+// IMA-ADPCM: 0x74 and 0x72 with byte 0x65 at 0. Another value of that byte picks other decoders.
+void TestImaHeader()
+{
+    for (const uint8_t coding : {uint8_t{0x74}, uint8_t{0x72}})
+    {
+        std::vector<uint8_t> stream = SadlImaFile(coding, 4, std::vector<uint8_t>(16, 0x80), true, 3000, {{0, 0}});
+        const std::optional<SadlHeader> header = twosf::rip::ReadSadlHeader(stream);
+        Check(header && header->coding == coding && header->channels == 1 && header->cutoff == 3000,
+              "the header of coding " + std::to_string(coding));
+        stream[0x65] = 1;
+        Check(!twosf::rip::ReadSadlHeader(stream), "byte 0x65 at 1 in coding " + std::to_string(coding));
+    }
+}
+
 // The samples and the loop's start at the rate that the player plays: 30 samples a frame, twice as many for 0xB2. A
 // stream with a loop plays to the loop's end.
 void TestSamples()
@@ -78,6 +93,14 @@ void TestSamples()
     Check(twosf::rip::SadlSamples(full) == 120 && twosf::rip::SadlLoopStart(full) == 30,
           "a loop from the second of four frames");
     Check(twosf::rip::SadlSamples(half) == 300, "five frames at half the rate, to the end");
+
+    // IMA-ADPCM: 32 samples a frame, twice as many for 0x72.
+    const std::vector<uint8_t> silent(16, 0x80);
+    const SadlHeader ima = twosf::rip::ReadSadlHeader(SadlImaFile(0x74, 4, silent, true, 0, {{0, 0}, {0, 0}})).value();
+    const SadlHeader ima_half = twosf::rip::ReadSadlHeader(SadlImaFile(0x72, 5, silent, false, 0, {{0, 0}})).value();
+    Check(twosf::rip::SadlUpsampling(ima) == 1 && twosf::rip::SadlUpsampling(ima_half) == 2, "IMA-ADPCM's upsampling");
+    Check(twosf::rip::SadlSamples(ima) == 128 && twosf::rip::SadlLoopStart(ima) == 32, "IMA-ADPCM's loop");
+    Check(twosf::rip::SadlSamples(ima_half) == 320, "five frames of 0x72");
 }
 
 // The samples that each build writes for TestFrame at the full rate. The earlier build rounds the prediction and the
@@ -125,6 +148,49 @@ void TestHalfRate()
           "the header's cutoff changes the earlier build's filter");
 }
 
+// A frame of IMA-ADPCM whose first two samples are 7 and 0xB, then zeros: from the sample 1000 at the step index 40
+// (the step 337), 7 adds 42 + 337 + 168 + 84 = 631 for 1631 and moves the index to 48 (the step 724), and 0xB takes
+// 90 + 362 + 181 = 633 away for 998. The decoders write the samples with the low 6 bits clear.
+std::vector<uint8_t> ImaFrame()
+{
+    std::vector<uint8_t> frame(16, 0x80);
+    frame[0] = 0xB7;
+
+    return frame;
+}
+
+// 0x74 without a cutoff writes 1631 and 998 cleared: 1600 and 960. The second channel starts from the second channel's
+// sample and step index in the header: -1000 gives -369, cleared toward zero to -320. With the cutoff 3,000 Hz (147/256
+// of the input and 108/256 of the last output), 1631 gives 239757 / 256 = 936, cleared to 896, and 998 then (146706 +
+// 101088) / 256 = 967, cleared to 960.
+void TestImaFullRate()
+{
+    const std::vector<uint8_t> plain = SadlImaFile(0x74, 2, ImaFrame(), false, 0, {{1000, 40}, {-1000, 40}});
+    const std::vector<std::vector<int16_t>> samples =
+        twosf::rip::DecodeSadl(plain, twosf::rip::ReadSadlHeader(plain).value(), 1, SadlBuild::kEarlier);
+    Check(samples.size() == 2 && samples[0].size() == 32 && samples[0][0] == 1600 && samples[0][1] == 960 &&
+              samples[1][0] == -320,
+          "0x74 without the filter");
+
+    const std::vector<uint8_t> filtered = SadlImaFile(0x74, 2, ImaFrame(), false, 3000, {{1000, 40}});
+    const std::vector<int16_t> output =
+        twosf::rip::DecodeSadl(filtered, twosf::rip::ReadSadlHeader(filtered).value(), 1, SadlBuild::kLater)[0];
+    Check(output.size() == 32 && output[0] == 896 && output[1] == 960, "0x74 through the filter at 3,000 Hz");
+}
+
+// 0x72 writes the earlier build's two samples of 0xB2 for each sample, with the cutoff of 0 at 3,000 Hz. 1631 after
+// 1000: the mean 1315 gives 147 * 1315 / 256 = 755, cleared to 704, then (147 * 1631 + 108 * 755) / 256 = 1255,
+// cleared to 1216. 998 after 1631: the mean 1314 gives (147 * 1314 + 108 * 1255) / 256 = 1283, cleared to 1280, then
+// (147 * 998 + 108 * 1283) / 256 = 1114, cleared to 1088.
+void TestImaHalfRate()
+{
+    const std::vector<uint8_t> stream = SadlImaFile(0x72, 1, ImaFrame(), false, 0, {{1000, 40}});
+    const std::vector<int16_t> samples =
+        twosf::rip::DecodeSadl(stream, twosf::rip::ReadSadlHeader(stream).value(), 1, SadlBuild::kEarlier)[0];
+    Check(samples.size() == 64 && samples[0] == 704 && samples[1] == 1216 && samples[2] == 1280 && samples[3] == 1088,
+          "0x72's samples through the filter");
+}
+
 // A stream has sound where a sample up to its end has. A silent frame decodes to silence in the earlier build and to
 // 32 in the later. Neither is sound.
 void TestAudible()
@@ -136,6 +202,16 @@ void TestAudible()
         Check(twosf::rip::SadlAudible(loud, twosf::rip::ReadSadlHeader(loud).value(), build), "a stream with sound");
         Check(!twosf::rip::SadlAudible(silent, twosf::rip::ReadSadlHeader(silent).value(), build), "a silent stream");
     }
+
+    // IMA-ADPCM's silence decodes to 0.
+    const std::vector<uint8_t> ima_silent = SadlImaFile(0x72, 3, std::vector<uint8_t>(16, 0x80), false, 0, {{0, 0}});
+    const std::vector<uint8_t> ima_loud = SadlImaFile(0x74, 3, ImaFrame(), false, 3000, {{1000, 40}});
+    const SadlHeader silent_header = twosf::rip::ReadSadlHeader(ima_silent).value();
+    Check(!twosf::rip::SadlAudible(ima_silent, silent_header, SadlBuild::kEarlier) &&
+              twosf::rip::SadlSilence(silent_header, SadlBuild::kLater) == 0,
+          "a silent stream of IMA-ADPCM");
+    Check(twosf::rip::SadlAudible(ima_loud, twosf::rip::ReadSadlHeader(ima_loud).value(), SadlBuild::kEarlier),
+          "a stream of IMA-ADPCM with sound");
 }
 
 // SadlSilence gives the sample that each build of the decoder writes for a silent stream, at both rates: 0 for the
@@ -168,9 +244,12 @@ void TestSilence()
 int main()
 {
     TestHeader();
+    TestImaHeader();
     TestSamples();
     TestFullRate();
     TestHalfRate();
+    TestImaFullRate();
+    TestImaHalfRate();
     TestAudible();
     TestSilence();
 

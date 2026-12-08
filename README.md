@@ -6,10 +6,11 @@ file, a mini, that names the song to start. A 2SF player emulates the DS and run
 music plays as it does in the game.
 
 `2sfrip` is the ripper. It supports Beat City, the games that play their music with the sound archive player of
-Nintendo's SDK from a sound archive (SDAT), eighteen games on Procyon Studio's Digital Sound Elements (DSE), Super
+Nintendo's SDK from a sound archive (SDAT), nineteen games on Procyon Studio's Digital Sound Elements (DSE), Super
 Princess Peach on Nintendo SPD's sound driver and M&M's Break 'Em on a DS build of Krawall. The games on DSE are the
 three Pokémon Mystery Dungeon: Explorers games, four Inazuma Eleven games, three Professor Layton games, three Shiren
-games, the three Luminous Arc games, Soma Bringer and Ni no Kuni. More games and drivers will follow.
+games, the three Luminous Arc games, Soma Bringer, Ni no Kuni and Nine Hours, Nine Persons, Nine Doors. More games
+and drivers will follow.
 
 `2sfplay` plays the sets and renders them to WAV or FLAC files. The foobar2000 component, `foo_input_2sfplay`, and the
 XMPlay plugin, `xmp-2sfplay`, play them in those players. All three use the same player: a model of the DS with both
@@ -44,6 +45,7 @@ CPUs and the sound unit that runs the code of the game.
 | Luminous Arc 2 | USA (NTR-YL2E) | DSE | The music: 40 pieces |
 | Luminous Arc 3: Eyes | Japan (NTR-BLUJ) | DSE | The music: 43 pieces |
 | Soma Bringer | Japan (NTR-YBSJ) | DSE | The music: 52 pieces |
+| Nine Hours, Nine Persons, Nine Doors | USA (NTR-BSKE) | DSE | The music: 17 pieces, five of them at two or three levels, and 8 streams, three of them at two levels, then the sequence of M17_BGM_E_11 that the game never plays. `--effects` adds 1 streamed sound effect |
 | Super Princess Peach | USA (NTR-ASPE) | Nintendo SPD's | The music: 96 sounds of the music player and two variants |
 | M&M's Break 'Em | USA (NTR-A2VE), revisions 0 and 1 | Krawall, a DS build | The music: 23 pieces |
 | Pokémon Black | USA (TWL-IRBO) | The SDK's sound archive player, through the game's music manager | The music: 240 minis, with a mini for each state of a field piece's tracks that the game sets, and the two pieces of its download-play program with the minigame's last 20 s |
@@ -58,6 +60,9 @@ CPUs and the sound unit that runs the code of the game.
 | Mario Kart DS | USA (NTR-AMCE) | The SDK's sound archive player, through the game's music manager | The music: 104 minis, with each course's music on the final lap |
 | Call of Duty 4: Modern Warfare | USA (NTR-YCOE) | n-Space's music player, on the SDK's stream player | The music: 20 songs in 19 minis. They play up to about 2.4 dB louder than the game in melonDS 1.1. The cause isn't known yet |
 | 007: Blood Stone | USA (NTR-BJBE) | n-Space's music player, on the SDK's stream player | The music: 38 songs |
+| Elite Beat Agents | USA (NTR-AOSE) | iNiS's list player, on the SDK's stream player | The music: 41 minis. The title, two menus and 28 songs of the stages, the tutorial and the attract demo, with each co-op and versus chart whose streams differ, then the credits and 9 streams of the game's events |
+| Osu! Tatakae! Ouendan 2 | Japan (NTR-AO2J) | iNiS's list player, on the SDK's stream player | The music: 44 minis. The title, three menus and 27 songs of the stages, the tutorial and the two attract demos, with each co-op and versus chart whose streams differ and the final stage's outro after the final stage, then the credits and 11 streams that no list plays |
+| Osu! Tatakae! Ouendan | Japan (NTR-AOSJ) | iNiS's list player, on the SDK's stream player, and the SDK's sound archive player | The music: 28 minis. The title, two menus and 17 songs of the stages, with each versus chart whose streams differ, then the tutorial's 8 sequences. The credits play the chain of the fourth stage and share its mini |
 
 `2sfrip` recognises Beat City by its game code and by the instructions at the addresses that the stub calls. For a game
 that it doesn't recognise, it looks for a sound archive and for the SDK's sound routines in the code of the game. Then
@@ -126,17 +131,19 @@ refuse the game.
 `--effects` doesn't rip the Pokémon games from Diamond to SoulSilver yet. Their music managers start only the players of
 the music, and the sound effects don't start in a set.
 
-`2sfrip` recognises the Explorers, Inazuma Eleven, Professor Layton, Shiren and Luminous Arc games, Soma Bringer and Ni
-no Kuni by their game codes and checks the instructions at the addresses that the stub calls. It runs every mini on its
-model of the DS too. The game has to load the song and its bank and start the song, then let it play for 5 seconds, or
-until the end of a short piece that ends sooner. Other games on DSE don't rip yet.
+`2sfrip` recognises the Explorers, Inazuma Eleven, Professor Layton, Shiren and Luminous Arc games, Soma Bringer, Ni no
+Kuni and Nine Hours, Nine Persons, Nine Doors by their game codes and checks the instructions at the addresses that the
+stub calls. It runs every mini on its model of the DS too. The game has to load the song and its bank and start the
+song, then let it play for 5 seconds, or until the end of a short piece that ends sooner. Other games on DSE don't rip
+yet.
 
 The sets of the games on DSE contain the music that the games sequence, and the streamed music of the Professor Layton
-and Inazuma Eleven games (see below). The sound effects aren't ripped yet. The one exception is the effects that the
-Professor Layton games start as streams, the same way as their short pieces of music: `--effects` adds them. A song
-whose files are a copy of the files of an earlier song, and which the game starts at the same volume, plays the same and
-gets no mini. Two short pieces of Shiren 5 and one piece of Inazuma Eleven 3 Bomber are such copies. `2sfrip` names each
-copy in its output, and `--list` marks a song whose files repeat an earlier one.
+and Inazuma Eleven games, Ni no Kuni and Nine Hours, Nine Persons, Nine Doors (see below). The sound effects aren't
+ripped yet. There are two exceptions, and `--effects` adds both. The Professor Layton games start some effects as
+streams, the same way as their short pieces of music. Nine Hours, Nine Persons, Nine Doors starts one effect as a
+stream. A song whose files are a copy of the files of an earlier song, and which the game starts at the same volume,
+plays the same and gets no mini. Two short pieces of Shiren 5 and one piece of Inazuma Eleven 3 Bomber are such copies.
+`2sfrip` names each copy in its output, and `--list` marks a song whose files repeat an earlier one.
 
 The three Explorers games start some of their music below full level. The stub starts each piece with the game's routine
 that takes a level, with no fade, at the level that most of the scenes in the scripts of the game start it at. Eight
@@ -181,6 +188,36 @@ DANGER and Song 11 of Call of Duty 4 do, and a song that is silent throughout is
 each chain on its model of the DS: each stream has to start where the samples before it end. The length covers the start
 of the song and two passes of its loop. A song whose loop is a silent stream ends after its first pass.
 
+Elite Beat Agents plays its music through iNiS's list player, on the SDK's stream player. A list is a chain of the
+streams of the sound archive, and the player gives the SDK's stream player the next stream as each one ends. The game
+builds the list of a stage from the stage's chart. The title, the menus and the credits play lists from files of the
+game (`data/bgm`). The mini of a song writes its list over the file `data/bgm/title` and makes the game's request for
+that file, as the title screen does. Then, like the game, it calls the game's bgm routine once a frame. A chart that
+plays the same streams in the same order as an earlier one goes in the earlier one's mini, and a chart that is silent
+throughout is left out. The minis follow the title, the menus and the stages in the game's order, then the tutorial,
+the attract demo and the credits. The streams that the game's events play come last, named after the stream.
+`2sfrip` checks every join of each chain on its model of the DS. A song that the game loops gets two passes of its loop,
+and a stage ends with its chain. The final stage's second song, `SS15B`, has 22.6 s and then 12.9 s of silence between
+two sounds, as in the game. A player that ends a track after a few seconds of silence stops it there.
+
+2sf's player looks for the first sound of a track in its first 30 s. In the three iNiS games, a stage's chain may start
+with silent entries that would put the first sound past that search. The mini of such a stage keeps the first entry of
+the chain and leaves out the other silent entries before the first sound. The rip prints how many and how long. In
+Elite Beat Agents, `SS15A` leaves out 25 entries, 33.3 s.
+
+Osu! Tatakae! Ouendan 2 plays its music through the same list player. Unlike Elite Beat Agents, it plays each entry of
+a chain at the volume of that entry's stream, so a song can change its level at a join. The game sets the new level
+about 50 ms before the join, and the minis do the same. `2sfrip` checks the level of every entry on its model of the
+DS. The final stage's outro follows the final stage's songs. Three short streams, Block_Drums, Block08_IN and
+NewStage_App, play 2 % to 10 % faster than their sample rate, as in the game. With `--fix-driver-bugs`, they play at
+their sample rate. A player of the `.strm` files that `--stream-files` writes plays them at their sample rate too,
+not at the game's speed.
+
+Osu! Tatakae! Ouendan plays its title, menus, stages and credits through the same list player. Its tutorial plays 8
+sequences of the sound archive instead, which the tutorial's chart starts on the SDK's sequence player. Their minis
+follow the songs. The game makes its sound heap larger for the tutorial, and the mini of each sequence does the same
+before it loads the sequence.
+
 Four Swords Anniversary Edition plays the music of its areas from 8 files of its own (`.wave`), with a player in the
 code of the game. A table in the sound data of the game gives the rate, the format (8-bit PCM or IMA-ADPCM) and the loop
 of each file. `2sfrip` recognises the game by its game code and checks the instructions at the addresses that the stub
@@ -206,15 +243,23 @@ Beat City's sets also play in vio2sf 0.26.2, the usual 2SF component for foobar2
 - The stream minis of the Professor Layton and Inazuma Eleven games, such as the title music of Inazuma Eleven, end at
   once with no sound in vio2sf 0.26.2 (32-bit foobar2000 on Windows).
 - The sets of M&M's Break 'Em stay silent in vio2sf 0.26.2. They play only in 2sf's player.
+- The minis tried of Nine Hours, Nine Persons, Nine Doors (a song and a stream), Osu! Tatakae! Ouendan 2 and Osu!
+  Tatakae! Ouendan (two each) end at once with no sound in vio2sf 0.26.2. So does Elite Beat Agents' `SS15A`, while its
+  `SS07` plays.
 
 Soma Bringer's sets and the sets of Call of Duty 4 and 007: Blood Stone play in 2sf's player. They haven't been tried
 in vio2sf 0.26.2.
 
 vio2sf and 2sf's component both open `.mini2sf` files. If both are installed, foobar2000 uses one of them for these
-files, and it may use vio2sf. To play the sets of Phantom Hourglass, Spirit Tracks, Four Swords Anniversary Edition and
-M&M's Break 'Em and the stream minis of the Professor Layton and Inazuma Eleven games in foobar2000, remove vio2sf
-(`foo_input_vio2sf`) in Preferences › Components and install 2sf's component. Do the same for any other set that stays
-silent in vio2sf. 2sf's component plays Beat City's sets as well.
+files, and it may use vio2sf. To play these sets in foobar2000, remove vio2sf (`foo_input_vio2sf`) in Preferences ›
+Components and install 2sf's component:
+
+- the sets of Phantom Hourglass, Spirit Tracks and Four Swords Anniversary Edition
+- the sets of M&M's Break 'Em
+- the sets of Nine Hours, Nine Persons, Nine Doors, Elite Beat Agents, Osu! Tatakae! Ouendan and Osu! Tatakae! Ouendan 2
+- the stream minis of the Professor Layton and Inazuma Eleven games
+
+Do the same for any other set that stays silent in vio2sf. 2sf's component plays Beat City's sets as well.
 
 ## Building
 
@@ -250,8 +295,9 @@ code instead, such as `NTR-YLTE.2sflib` for the Diabolical Box.
 - `--stream-files` writes the stream files of a game on the SDK's sound archive player beside the set, in place of
   stream minis, and a `.txtp` file for each song that chains streams. These files play at full level.
 - `--fix-driver-bugs` fixes the known bugs of the sound driver of the game in the set's code. Such a set no longer
-  plays exactly as the game does. Today only the three Explorers games take a fix (see "Games on DSE"). Rip such a
-  set into a folder of its own (`-o`): its library has the same name as the library of a set without fixes.
+  plays exactly as the game does. Today the three Explorers games and Nine Hours, Nine Persons, Nine Doors take a fix
+  (see "Games on DSE"), and so do three streams of Osu! Tatakae! Ouendan 2 (see "Supported games"). Rip such a set
+  into a folder of its own (`-o`): its library has the same name as the library of a set without fixes.
 - `--no-length` leaves out the length and fade tags.
 - `--jobs N` sets how many songs run at once. The default is the number of CPU threads.
 - `--game`, `--artist`, `--year`, `--copyright` and `--by` set those tags. `--by` writes `2sfby`. Without `--game`, the
@@ -351,14 +397,18 @@ of music, `bgm0000`, that none of its routines starts: the sound code of the gam
 one instruction, and the code of the game then plays `bgm0000` like any other piece. Its mini comes last. A song that
 plays no notes gets no mini. `--effects` adds nothing yet: the sound effects of these games aren't ripped.
 
-DSE's driver drops some notes in the Explorers games, and a set drops them too, as the game does. When a key group of
-the bank has no voice left, and no voice of the group ranks below the new note (by its priority and the stage of its
-envelope), as when every voice of the group started in the same tick, the driver takes the last voice of the group's
-range, whatever plays there. The note of another track on that voice stops at once. In Sky, programs 69, 72, 73 and 76
-play two samples on keys 79 and 80 in a group of one voice, and 26 notes of five pieces go this way, 18 of them in
-`bgm0156` (Sky Peak Prairie), among them a note of the lead at 33.85 s. With `--fix-driver-bugs`, the set changes five
-instructions of the driver in the game's code (Sky, Time and Darkness, USA). The driver then gives such a note a free
-voice, or a voice that ranks below it, as it does for any other note. The other notes play as before.
+DSE's driver drops some notes in the Explorers games and in Nine Hours, Nine Persons, Nine Doors, and a set drops them
+too, as the game does. When a key group of the bank has no voice left, and no voice of the group ranks below the new
+note (by its priority and the stage of its envelope), as when every voice of the group started in the same tick, the
+driver takes the last voice of the group's range, whatever plays there. The note of another track on that voice stops at
+once. In Sky, programs 69, 72, 73 and 76 play two samples on keys 79 and 80 in a group of one voice, and 26 notes of
+five pieces go this way, 18 of them in `bgm0156` (Sky Peak Prairie), among them a note of the lead at 33.85 s. Nine
+Hours, Nine Persons, Nine Doors gives the driver 14 voices. In that game, a group's range ends at voice 13 at most. Only
+`M12_BGM_D_05` reaches the fault there: 24 notes of tracks 7 to 9 lose the rest of their release. In 2sfplay
+0.6.0, the difference that the fix makes stays at least 25 dB below the music in each 50 ms window. No one is likely
+to hear it. With `--fix-driver-bugs`, the set changes five instructions of the driver in the game's code (Sky, Time and
+Darkness, USA, and Nine Hours, Nine Persons, Nine Doors). The driver then gives such a note a free voice, or a voice
+that ranks below it, as it does for any other note. The other notes play as before.
 
 The Inazuma Eleven games start their music by the name of the song, from the main loop of the game. There the stub
 starts the song with the game's routine for music, with no fade in or out. It then runs the loop of the game for the
@@ -437,6 +487,14 @@ plays its music. The game sets them up the same way on its way from the title in
 It then waits for each frame and runs the work of the game for the music and for the loader. That work reads the file of
 the song, loads the song and its bank and starts the song. The library keeps the files of the songs of the set whole,
 and zeros elsewhere. Songs are named after their files, such as `F01` and `B01`.
+
+Nine Hours, Nine Persons, Nine Doors runs a later build of DSE with 14 voices. Its scripts start a song by name, at a
+volume that the scene sets. The stub makes the same calls with no fade: the game loads the song's file, which contains
+the song and its bank, and starts the song at the level of the mini's state. A piece that the scripts start at another
+level gets a mini at it, such as `M04_BGM_D_04_LEVEL152`. The library keeps each song's file whole. The game starts its
+streams by name too, and three of them get a second level. Songs are named after the names in their headers, cut to 15
+characters, and streams after their files. The sequence `M17_BGM_E_11`, which the scripts never start, gets the last
+mini. `--effects` adds one streamed sound effect.
 
 ### Games on Nintendo SPD's driver
 

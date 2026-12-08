@@ -3,8 +3,8 @@
 // Tests the stubs of a set for a game on DSE (rip/dse_set.h) on ntdlib's ARM interpreter: the start of music or of a
 // short piece by number, music at a level, then the sleeps; the start by name, then the frames; the start by the game's
 // calls, then the frames or the sleeps, with the level of the song's state, and in Thumb code with the stub at the hook
-// or away from it; the stub in an overlay or away from a hook in ARM code; and the stub of a game that loads a song
-// with a song loader.
+// or away from it; a song by name with DSE's volume of its level; the stub in an overlay or away from a hook in ARM
+// code; and the stub of a game that loads a song with a song loader.
 
 #include <array>
 #include <cstddef>
@@ -259,6 +259,13 @@ DseCode ThumbTestCode(bool away)
     return code;
 }
 
+// Copies the ARM9 code of `set` into `memory`.
+void LoadSetCode(Memory& memory, const twosf::rip::DseSet& set)
+{
+    const ntdlib::ntr::LoadedCode code = ntdlib::ntr::Arm9Code(ntdlib::ntr::Rom::Parse(set.image));
+    std::memcpy(memory.At(code.address), code.bytes.data(), code.bytes.size());
+}
+
 // The routines that a set of ThumbTestCode calls in their order, from the hook in Thumb state: the start with its four
 // arguments, and for a short piece or a stream (`stream`, with BuildDseStreamStub) the two words on the stack, then for
 // music with a change the change with r0 to r3, then the wait for a frame, the work with r0 to r3 and the wait again.
@@ -293,8 +300,7 @@ std::string RunThumbStub(const DseStart& start, const DseCode& code, const twosf
           "the start word of the Thumb set is the number");
 
     Memory memory;
-    const ntdlib::ntr::LoadedCode code_of_set = ntdlib::ntr::Arm9Code(ntdlib::ntr::Rom::Parse(set.image));
-    std::memcpy(memory.At(code_of_set.address), code_of_set.bytes.data(), code_of_set.bytes.size());
+    LoadSetCode(memory, set);
     xsflib::StoreLe32(memory.At(kObjectPointer), kObject);
     std::memset(memory.At(kStack - 0x100), 0xFF, 0x100);
 
@@ -479,6 +485,112 @@ void TestStreamStubByName()
     }
 }
 
+// A stream's second state (rip::DseStreamKind::state): its stub makes the calls of its kind, at the state's volume. The
+// stub of the first state is the one of a table without the state.
+void TestStreamStubStates()
+{
+    const auto kind = [](uint32_t volume, const char* state)
+    {
+        return twosf::rip::DseStreamKind{.format = "str/m17_",
+                                         .calls = {{{.routine = kBase + 0x191,
+                                                     .arguments = {kObjectPointer, twosf::rip::kDseStreamName, volume},
+                                                     .loads = 1,
+                                                     .stack_zeros = 2}}},
+                                         .name_prefix = ":",
+                                         .state = state};
+    };
+    const twosf::rip::DseStreamKind first_only[] = {kind(75, "")};
+    const twosf::rip::DseStreamKind both[] = {kind(75, ""), kind(80, "_LEVEL134")};
+    DseCode code = ThumbTestCode(false);
+    code.streams = first_only;
+    DseCode with_state = code;
+    with_state.streams = both;
+    const twosf::rip::DseStream first = {.path = "str/m17_a.sad", .name = ":m17_a", .label = "m17_a"};
+    twosf::rip::DseStream second = first;
+    second.kind = 1;
+    second.state = "_LEVEL134";
+
+    const std::string calls = RunThumbStub({}, with_state, &second);
+
+    Check(calls.starts_with("stream(0x2abcde0, \":m17_a\", 0x50, 0x0; 0x0, 0x0) wait(0) "),
+          "the second state's stub passes its volume: " + calls);
+    Check(twosf::rip::BuildDseStreamStub(with_state, first).bytes == twosf::rip::BuildDseStreamStub(code, first).bytes,
+          "the first state's stub doesn't change with the second state's kind");
+}
+
+// A song by name (DseCode::bgm_format without a %), as Nine Hours, Nine Persons, Nine Doors starts its songs: a call of
+// the setter of the game's levels, the load with the address of the song's name in the stub's data, and the start with
+// DSE's volume of the song's level (kDseSongVolume): the level 134 gives 134 × 127 >> 8 = 66, and full level 127. The
+// stub then sleeps for 1,000 ms.
+void TestSongStubByName()
+{
+    constexpr uint16_t kThumbReturn = 0x4770; // bx lr
+    DseCode code = ThumbTestCode(true);
+    code.frame_wait = 0;
+    code.frame_calls = {};
+    code.me_calls = {};
+    code.bgm_format = "sound/m";
+    code.song_name_prefix = ":";
+    code.calls = {{{.routine = kBase + 0x161, .arguments = {kObjectPointer, 128, 128, 128}, .loads = 1},
+                   {.routine = kBase + 0x171,
+                    .arguments = {kObjectPointer, twosf::rip::kDseStreamName, kBase + 0x900, 0},
+                    .loads = 1},
+                   {.routine = kBase + 0x181,
+                    .arguments = {kObjectPointer, twosf::rip::kDseSongVolume, 0, 0},
+                    .registers = 3,
+                    .loads = 1}}};
+    std::vector<uint8_t> arm9(0x1000, 0);
+    for (const uint32_t routine : {code.sleep, code.calls[0].routine, code.calls[1].routine, code.calls[2].routine})
+    {
+        xsflib::StoreLe16(&arm9[(routine & ~1U) - kBase], kThumbReturn);
+    }
+    const std::vector<uint8_t> image = twosf::testing::ImageWithArm9(arm9);
+    const ntdlib::ntr::Rom rom = ntdlib::ntr::Rom::Parse(image);
+
+    for (const auto& [level, volume] : {std::pair<uint32_t, uint32_t>{134, 66}, {256, 127}})
+    {
+        const DseStart start = {.level = level, .name = ":m04_bgm_d_04"};
+        const twosf::rip::DseStub stub = twosf::rip::BuildDseStub(code, start);
+        const twosf::rip::DseSet set =
+            twosf::rip::MakeDseSet(rom, code, stub, twosf::rip::WholeFiles(rom, twosf::rip::EveryFile(rom)));
+        Memory memory;
+        LoadSetCode(memory, set);
+        xsflib::StoreLe32(memory.At(kObjectPointer), kObject);
+
+        arm::Cpu cpu(memory, arm::Architecture::kArmV5TE);
+        cpu.Jump(code.hook, arm::Mode::kSystem);
+        cpu.SetReg(13, kStack);
+        std::string calls;
+        for (const auto& [address, name] :
+             std::vector<std::pair<uint32_t, std::string>>{{code.calls[0].routine, "set"},
+                                                           {code.calls[1].routine, "load"},
+                                                           {code.calls[2].routine, "start"},
+                                                           {code.sleep, "sleep"}})
+        {
+            cpu.SetStopAddress(address & ~1U);
+            const bool reached = cpu.Run(100000) == arm::StopReason::kStopAddress;
+            std::string values = xsflib::Hex(cpu.Reg(0));
+            if (name == "load")
+            {
+                const auto* text = reinterpret_cast<const char*>(memory.At(cpu.Reg(1)));
+                values += ", \"" + std::string(text, strnlen(text, 64)) + "\", " + xsflib::Hex(cpu.Reg(2));
+            }
+            else if (name != "sleep")
+            {
+                values += ", " + xsflib::Hex(cpu.Reg(1)) + ", " + xsflib::Hex(cpu.Reg(2));
+            }
+            calls += std::string(calls.empty() ? "" : " ") + (reached ? name : "?") + "(" + values + ")";
+            cpu.SetStopAddress(0xFFFFFFFF);
+            cpu.Run(1);
+        }
+
+        const std::string expected = "set(0x2abcde0, 0x80, 0x80) load(0x2abcde0, \":m04_bgm_d_04\", " +
+                                     xsflib::Hex(kBase + 0x900) + ") start(0x2abcde0, " + xsflib::Hex(volume) +
+                                     ", 0x0) sleep(0x3e8)";
+        Check(calls == expected, "a song by name at level " + std::to_string(level) + ": " + calls);
+    }
+}
+
 // An ARM hook with the stub away from it: the hook jumps to the stub. The stub makes the game's call with two words of
 // 0 on the stack, then sleeps.
 void TestArmStubAway()
@@ -506,8 +618,7 @@ void TestArmStubAway()
         twosf::rip::MakeDseSet(rom, code, stub, twosf::rip::WholeFiles(rom, twosf::rip::EveryFile(rom)));
 
     Memory memory;
-    const ntdlib::ntr::LoadedCode code_of_set = ntdlib::ntr::Arm9Code(ntdlib::ntr::Rom::Parse(set.image));
-    std::memcpy(memory.At(code_of_set.address), code_of_set.bytes.data(), code_of_set.bytes.size());
+    LoadSetCode(memory, set);
     std::memset(memory.At(kStack - 0x100), 0xFF, 0x100);
 
     arm::Cpu cpu(memory, arm::Architecture::kArmV5TE);
@@ -820,6 +931,8 @@ int main()
     TestStub();
     TestStreamStub();
     TestStreamStubByName();
+    TestStreamStubStates();
+    TestSongStubByName();
     TestArmStubAway();
     TestOverlayHook();
     TestLoaderStub();

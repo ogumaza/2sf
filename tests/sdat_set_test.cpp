@@ -3,18 +3,24 @@
 // Tests the parts of a set for a game on the SDK's sound archive player (rip/sdat_set.h) that the stubs, the archive,
 // the table of games and the boots leave: the search of main memory for the sound heap, with and without a heap that
 // contains the others, the rule for music, the settings of the length analysis, the first number of each record, the
-// checks of a mini's runs against the profile, and the search of the game's code for a set without sequences.
+// checks of a mini's runs against the profile, the search of the game's code for a set without sequences, and the fix
+// of a known bug in a set's code.
 
 #include "rip/sdat_set.h"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "ntdlib/inis/game.h"
+#include "ntdlib/inis/known_bugs.h"
 #include "ntdlib/ntr/archive_player.h"
 #include "ntdlib/ntr/code.h"
 #include "ntdlib/ntr/game_profiles.h"
@@ -24,13 +30,16 @@
 #include "ntdlib/ntr/sound.h"
 #include "ntdlib/sdat/formats.h"
 #include "ntdlib/sdat/layout.h"
+#include "ntdlib/testing/inis_files.h"
 #include "ntdlib/testing/nds_files.h"
 #include "ntdlib/testing/sdat_files.h"
 #include "ntdlib/testing/sound_routines_code.h"
 #include "xsflib/bytes.h"
+#include "xsflib/known_bugs.h"
 #include "xsflib/rip/length.h"
 #include "xsflib/testing/check.h"
 
+#include "backup_image.h"
 #include "sdat_test_code.h"
 #include "stub_memory.h"
 
@@ -668,42 +677,185 @@ void TestLaterListsInLength()
     Check(plain && plain->length_ms == loop_from(386).length_ms, "no list without later lists");
 }
 
-// FindSdatCode on an image whose code has the SDK's update, its wait and the start-up decompressor, and no start of a
-// sequence (ntdlib's testing/sound_routines_code.h). A set with sequences is refused. A set without them gets the
-// update, the wait and the decompressor's body, with no start and no load. A set starts sequences with the SDK's start
-// or with the game's starts (StartsSequences).
-void TestCodeWithoutSequences()
+// The wait of an image of BuildCodeImage: OS_WaitVBlankIntr, OS_WaitIrq(1, 1) or none.
+enum class CodeWait
+{
+    kVBlank,
+    kIrq,
+    kNone,
+};
+
+// An image of the SDK's update, a wait and the start-up decompressor, and no start of a sequence (ntdlib's
+// testing/sound_routines_code.h), with the addresses of its routines. `wait` is 0 without a wait.
+struct CodeImage
+{
+    std::vector<uint8_t> bytes;
+    uint32_t update = 0;
+    uint32_t wait = 0;
+    uint32_t decompressor = 0;
+    uint32_t exit = 0;
+};
+
+CodeImage BuildCodeImage(CodeWait wait)
 {
     namespace code_files = ntdlib::testing::sound_routines_code;
     code_files::Binary binary;
     binary.Startup();
     binary.Update(code_files::Binary::UpdateKind::kPlain);
-    binary.Wait();
+    if (wait == CodeWait::kVBlank)
+    {
+        binary.Wait();
+    }
+    else if (wait == CodeWait::kIrq)
+    {
+        binary.IrqWait(0x027E3FF8);
+    }
     binary.Leaves();
     ntdlib::testing::nds_files::Image spec;
     spec.arm9 = binary.Finish().bytes;
-    const std::vector<uint8_t> image = ntdlib::testing::nds_files::BuildImage(spec).first;
-    const ntdlib::ntr::Rom rom = ntdlib::ntr::Rom::Parse(image);
+
+    return {.bytes = ntdlib::testing::nds_files::BuildImage(spec).first,
+            .update = binary.At("update"),
+            .wait = wait == CodeWait::kNone ? 0 : binary.At("wait"),
+            .decompressor = binary.At("decompressor"),
+            .exit = binary.At("exit")};
+}
+
+// What FindSdatCode finds in `image`, with or without `sequences`, and with the row's wait `row_wait` where one is
+// given: the code, or nothing with the reason in `error`.
+struct FoundCode
+{
+    std::optional<SdatCode> code;
+    std::string error;
+};
+
+FoundCode FindCodeIn(const CodeImage& image, bool sequences, std::optional<uint32_t> row_wait = std::nullopt)
+{
+    const ntdlib::ntr::Rom rom = ntdlib::ntr::Rom::Parse(image.bytes);
+    FoundCode found;
+    found.code = twosf::rip::FindSdatCode(rom, found.error, sequences, row_wait);
+
+    return found;
+}
+
+// FindSdatCode on an image whose code has the SDK's update, its wait and the start-up decompressor, and no start of a
+// sequence. A set with sequences is refused. A set without them gets the update, the wait and the decompressor's body,
+// with no start and no load. A set starts sequences with the SDK's start or with the game's starts (StartsSequences).
+void TestCodeWithoutSequences()
+{
+    const CodeImage image = BuildCodeImage(CodeWait::kVBlank);
     SdatCode without_start = TestCode(true);
     without_start.start = 0;
 
-    std::string with_error;
-    std::string without_error;
-    const std::optional<SdatCode> with = twosf::rip::FindSdatCode(rom, with_error, true);
-    const std::optional<SdatCode> without = twosf::rip::FindSdatCode(rom, without_error, false);
+    const FoundCode with_found = FindCodeIn(image, true);
+    const FoundCode without_found = FindCodeIn(image, false);
+    const std::optional<SdatCode>& without = without_found.code;
 
-    Check(!with && with_error ==
-                       "the search of the game's code doesn't find the start of a sequence (NNS_SndArcPlayerStartSeq)",
-          "a set with sequences requires the start: " + with_error);
-    Check(without.has_value(), "a set without sequences: " + without_error);
-    Check(without && without->update == binary.At("update") && without->wait == binary.At("wait") &&
-              without->stub == binary.At("decompressor") + 8 && without->stub_end == binary.At("exit"),
+    Check(!with_found.code &&
+              with_found.error ==
+                  "the search of the game's code doesn't find the start of a sequence (NNS_SndArcPlayerStartSeq)",
+          "a set with sequences requires the start: " + with_found.error);
+    Check(without.has_value(), "a set without sequences: " + without_found.error);
+    Check(without && without->update == image.update && without->wait == image.wait &&
+              without->stub == image.decompressor + 8 && without->stub_end == image.exit,
           "the update, the wait and the decompressor's body");
     Check(without && without->start == 0 && without->load == 0 && !twosf::rip::StartsSequences(*without),
           "no start and no load");
     Check(twosf::rip::StartsSequences(TestCode(true)) && twosf::rip::StartsSequences(GameStubCode()) &&
               !twosf::rip::StartsSequences(without_start),
           "the SDK's start or the game's starts");
+}
+
+// The wait of a game's row (FindSdatCode's `wait`): code in which the search finds no wait gets the row's, with no
+// arguments. Without the row's wait, the game is refused.
+void TestRowWaitWithoutSearch()
+{
+    constexpr uint32_t kRowWait = kBase + 0x11F;
+    const CodeImage image = BuildCodeImage(CodeWait::kNone);
+
+    const FoundCode without = FindCodeIn(image, false);
+    const FoundCode with = FindCodeIn(image, false, kRowWait);
+
+    Check(!without.code && without.error ==
+                               "the search of the game's code doesn't find the wait for a frame "
+                               "(OS_WaitVBlankIntr or OS_WaitIrq)",
+          "no wait: " + without.error);
+    Check(with.code && with.code->wait == kRowWait && with.code->wait_arguments.empty(),
+          "the row's wait: " + with.error);
+}
+
+// The row's wait comes before the search's: code in which the search finds OS_WaitIrq(1, 1) gets the row's wait, with
+// no arguments. Without the row's wait, the search's wait and its arguments.
+void TestRowWaitOverSearch()
+{
+    constexpr uint32_t kRowWait = kBase + 0x11F;
+    const CodeImage image = BuildCodeImage(CodeWait::kIrq);
+
+    const FoundCode searched_found = FindCodeIn(image, false);
+    const FoundCode row_found = FindCodeIn(image, false, kRowWait);
+    const std::optional<SdatCode>& searched = searched_found.code;
+    const std::optional<SdatCode>& row = row_found.code;
+
+    Check(searched && searched->wait == image.wait && searched->wait_arguments == std::vector<uint32_t>{1, 1},
+          "the search's OS_WaitIrq(1, 1): " + searched_found.error);
+    Check(row && row->wait == kRowWait && row->wait != image.wait && row->wait_arguments.empty(),
+          "the row's wait over the search's: " + row_found.error);
+}
+
+// --fix-driver-bugs on a game of iNiS's stream player (ntdlib::inis::kStreamTimerRemainder): MakeSdatSet writes the
+// fixed words of ntdlib's change of code where the game's code contains the original words
+// (ntdlib::inis::CodeFixesOf), and lists the bug. Here the ARM9 binary contains Osu! Tatakae! Ouendan 2's three words
+// of the stream player's start and the SDK's stream set-up. The default set keeps them and lists no fix. Elite Beat
+// Agents' code takes no fix: its set's ARM9 binary is the default set's.
+void TestStreamTimerFix()
+{
+    using ntdlib::testing::inis_files::kOuendan2FixedTimerWords;
+    using ntdlib::testing::inis_files::kOuendan2TimerWords;
+    std::vector<uint8_t> arm9(0x50000, 0);
+    for (const ntdlib::ntr::GameWord& word : kOuendan2TimerWords)
+    {
+        xsflib::StoreLe32(&arm9[word.address - kBase], word.value);
+    }
+    const std::vector<uint8_t> image = twosf::testing::ImageWithArm9(arm9);
+    const std::vector<uint8_t> agents_image =
+        twosf::testing::ImageWithArm9(ntdlib::testing::inis_files::CodeOf(
+                                          *std::ranges::find(ntdlib::inis::Games(), "AOSE", &ntdlib::inis::Game::code))
+                                          .bytes);
+    const SdatCode code = TestCode(false);
+    const twosf::rip::SdatStub stub = twosf::rip::BuildSdatStub(code, 0, 0);
+    const xsflib::KnownBugs fix(xsflib::KnownBugSetting::kFix, false);
+    const auto set_of = [&](const std::vector<uint8_t>& set_image, xsflib::KnownBugs bugs)
+    {
+        const ntdlib::ntr::Rom rom = ntdlib::ntr::Rom::Parse(set_image);
+        return twosf::rip::MakeSdatSet(rom, code, stub, twosf::rip::WholeFiles(rom, twosf::rip::EveryFile(rom)), bugs);
+    };
+    const auto words_of = [&](const twosf::rip::SdatSet& set)
+    {
+        const ntdlib::ntr::LoadedCode set_code = ntdlib::ntr::Arm9Code(ntdlib::ntr::Rom::Parse(set.image));
+        std::array<uint32_t, 3> words = {};
+        for (std::size_t i = 0; i < kOuendan2TimerWords.size(); i++)
+        {
+            words[i] = ntdlib::ntr::WordAt(set_code, kOuendan2TimerWords[i].address).value_or(0);
+        }
+
+        return words;
+    };
+
+    const twosf::rip::SdatSet played = set_of(image, {});
+    const twosf::rip::SdatSet fixed = set_of(image, fix);
+    const twosf::rip::SdatSet agents_played = set_of(agents_image, {});
+    const twosf::rip::SdatSet agents_fixed = set_of(agents_image, fix);
+
+    for (std::size_t i = 0; i < kOuendan2TimerWords.size(); i++)
+    {
+        Check(words_of(played)[i] == kOuendan2TimerWords[i].value, "the default set keeps the game's word");
+        Check(words_of(fixed)[i] == kOuendan2FixedTimerWords[i].value, "the fixed set contains the fixed word");
+    }
+    Check(played.fixed_bugs.empty() && fixed.fixed_bugs.size() == 1 &&
+              fixed.fixed_bugs[0].id == ntdlib::inis::kStreamTimerRemainder.id,
+          "only the fixed set lists the fix");
+    Check(agents_fixed.fixed_bugs.empty() && agents_fixed.image == agents_played.image,
+          "Elite Beat Agents takes no fix");
 }
 
 } // namespace
@@ -726,6 +878,9 @@ int main()
     TestChannelLocks();
     TestLaterListsInLength();
     TestCodeWithoutSequences();
+    TestRowWaitWithoutSearch();
+    TestRowWaitOverSearch();
+    TestStreamTimerFix();
 
     return xsflib::testing::Summary("sdat_set");
 }

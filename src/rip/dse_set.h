@@ -116,13 +116,16 @@ struct DseNameNumber
 constexpr uint32_t kDseNameBytes = 24;
 
 // The arguments of a DseCall that stand for the song's number, the level of the song's state, the volume and the frames
-// of the change that follows the start (DseStart::change), and the address of the stream's name (DseStream::name) in
-// the stub's data.
+// of the change that follows the start (DseStart::change), the address of the name of the stream (DseStream::name) or
+// of the song that the stub starts by name (DseStart::name) in the stub's data, and DSE's volume at the level of the
+// song's state (ntdlib::dse::StartOf), for a game whose start takes a volume. The stub's data then holds the volume in
+// place of the level.
 constexpr uint32_t kDseSongNumber = 0xFFFFFFFF;
 constexpr uint32_t kDseSongLevel = 0xFFFFFFFE;
 constexpr uint32_t kDseChangeVolume = 0xFFFFFFFD;
 constexpr uint32_t kDseChangeFrames = 0xFFFFFFFC;
 constexpr uint32_t kDseStreamName = 0xFFFFFFFB;
+constexpr uint32_t kDseSongVolume = 0xFFFFFFFA;
 
 // A call of the game's code that a stub of kCalls makes: the routine, r0 to r3 and the words on the stack.
 struct DseCall
@@ -207,9 +210,13 @@ constexpr uint32_t kDsePathBytes = 32;
 // instead. The calls then pass the stream's name with kDseStreamName: `name_prefix` and the file's name without the
 // extension. For kName, `format` gives the folder and the start of the streams' names, and the stub passes the file's
 // name, with its extension, to the game's start of music. That routine plays a stream for a name that ends in .SAD. For
-// kCalls, `effects` gives the numbers of the kind's streams that are sound effects. The game starts them in the same
-// way as its short pieces of music. The code therefore can't tell them apart, and each game's table cites the evidence
-// for each entry.
+// kCalls, `effects` gives the numbers of the kind's streams that are sound effects, and `effect` says that every stream
+// of a kind by name is one. The game starts them in the same way as its short pieces of music. The code therefore
+// can't tell them apart, and each game's table cites the evidence for each entry.
+//
+// `state` is the suffix of a stream's second state, such as "_LEVEL134" (ntdlib/dse/game_starts.h), and empty for the
+// first state. A kind with a state lists only files that an earlier kind lists, and starts them with its calls: the
+// same stream at another volume. Each of its streams follows the first state's stream of its file.
 struct DseStreamKind
 {
     const char* format = nullptr;
@@ -218,6 +225,8 @@ struct DseStreamKind
     std::array<DseCall, 4> calls = {};
     std::span<const DseNumberRange> effects = {};
     const char* name_prefix = "";
+    bool effect = false;
+    const char* state = "";
 };
 
 // The routines of a game on DSE that a set calls or watches, and where its code limits the songs' numbers. Each address
@@ -287,9 +296,14 @@ struct DseCode
     uint32_t me_limit = 0;
 
     // The songs' paths, with the number for %04u, or for kCalls %03u. Null for kName. For a game with a `song_loader`,
-    // the folder of the songs: a set starts each song in it by the paths of its file and of its bank's file.
+    // the folder of the songs: a set starts each song in it by the paths of its file and of its bank's file. For
+    // kCalls, a format without a % gives the folder and the start of the names of the files that contain the songs:
+    // the calls pass the song's name with kDseStreamName, `song_name_prefix` and the file's name without the
+    // extension. `unused_songs` lists the names of such songs that the game's code never starts.
     const char* bgm_format = nullptr;
     const char* me_format = nullptr;
+    const char* song_name_prefix = "";
+    std::span<const std::string_view> unused_songs = {};
 
     // For kName: the first argument of `play_bgm` and of `frame_update`, the game's wait for the next frame
     // (OS_WaitVBlankIntr) and the game's sound work for a frame. For kCalls: the wait, where it isn't 0.
@@ -368,6 +382,10 @@ struct DseCode
 // Whether FindDseCode's table lists the game whose header gives `game_code`.
 bool ListsDseGame(std::string_view game_code);
 
+// The first row of FindDseCode's table for the game whose header gives `game_code`, without the checks of the game's
+// code, such as for a test of the row's values. Null for a game that the table doesn't list.
+const DseCode* DseTableRow(std::string_view game_code);
+
 // A second program of a game on DSE that starts DSE again with settings and songs of its own: its routines, and the
 // name that its set's library takes after the game's library.
 struct DseProgram
@@ -380,6 +398,10 @@ struct DseProgram
 // call with an argument of kDseSongLevel.
 bool DseTakesLevel(const DseCode& code);
 
+// Whether the stub of `code` starts each song by name with kCalls: a `bgm_format` without a %, in a game without a
+// DseSongLoader. The calls pass `song_name_prefix` and the name of the song's file (DseStartOf).
+bool DseStartsSongsByName(const DseCode& code);
+
 // The routines of `game` that the check of its code (FindDseCode) requires to start with a push of the link register:
 // the sleep, DSE's loaders of a bank and a song and its start and stop of a song, and the setter of a song where the
 // table gives one. A game whose driver loads no songs gives none of the four routines of DSE: all four are 0. A game
@@ -389,13 +411,13 @@ std::vector<uint32_t> DseDriverRoutines(const DseCode& game);
 
 // The routines of the game in `rom`, by its game code and revision: the three Explorers games of Pokémon Mystery
 // Dungeon, the four Inazuma Eleven games, the three Professor Layton games, the three Shiren games, the three Luminous
-// Arc games, Soma Bringer and Ni no Kuni that dse_set.cpp's table lists. Returns nothing, with `error` set, for another
-// game, or when the code at an address isn't what the table expects: a push with the link register at each routine's
-// start, or the call's `first_instruction`, a call before the hook or a push with the link register at it, a call four
-// instructions before the frame's cut (the thread's sleep), a call after the frame's signal starts and a branch back to
-// the loop's start two instructions later, a compare with an immediate at each limit, and a compare with 1 at
-// `bgm_first`, or with 0 in a set's library. A hook in Thumb code must be at a multiple of 4 and start a routine or
-// follow a call.
+// Arc games, Soma Bringer, Ni no Kuni and Nine Hours, Nine Persons, Nine Doors that dse_set.cpp's table lists. Returns
+// nothing, with `error` set, for another game, or when the code at an address isn't what the table expects: a push with
+// the link register at each routine's start, or the call's `first_instruction`, a call before the hook or a push with
+// the link register at it, a call four instructions before the frame's cut (the thread's sleep), a call after the
+// frame's signal starts and a branch back to the loop's start two instructions later, a compare with an immediate at
+// each limit, and a compare with 1 at `bgm_first`, or with 0 in a set's library. A hook in Thumb code must be at a
+// multiple of 4 and start a routine or follow a call.
 std::optional<DseCode> FindDseCode(const ntdlib::ntr::Rom& rom, std::string& error);
 
 // The second programs of the game in `rom` (Layton 4's London Life), each checked as FindDseCode checks a game, and
@@ -404,8 +426,9 @@ std::optional<DseCode> FindDseCode(const ntdlib::ntr::Rom& rom, std::string& err
 std::optional<std::vector<DseProgram>> FindDsePrograms(const ntdlib::ntr::Rom& rom, std::string& error);
 
 // A stream of the game that a kind of `DseCode::streams` reaches: its path, its file, its kind, its start (the number,
-// or the name for kName and for a kind of kCalls by name), its label, the file's name without the extension, and
-// whether its kind lists it as a sound effect (DseStreamKind::effects).
+// or the name for kName and for a kind of kCalls by name), its label, the file's name without the extension, whether
+// its kind lists it as a sound effect (DseStreamKind::effects), and the suffix of its kind's state
+// (DseStreamKind::state).
 struct DseStream
 {
     std::string path;
@@ -415,20 +438,23 @@ struct DseStream
     std::string name;
     std::string label;
     bool effect = false;
+    std::string state;
 };
 
 // The streams of `rom` that the kinds of `code` reach, kind by kind, each kind's in the order of their paths, then the
-// sound effects (DseStream::effect) in the same order. A file whose header the stream player can't read
-// (ReadSadlHeader) is left out.
+// sound effects (DseStream::effect) in the same order: the files whose names end in .SAD, in either case. A stream of
+// a kind with a state follows the streams of its file that come before it. A file whose header the stream player can't
+// read (ReadSadlHeader) is left out.
 std::vector<DseStream> DseStreams(const ntdlib::ntr::Rom& rom, const DseCode& code);
 
 // The level of music that the game starts at full level.
 constexpr uint32_t kDseFullLevel = 256;
 
 // How a set starts a song: by its number, as music or as a short piece, and music at its level, or for kName by its
-// name in the pack's index, without the extension. `change` is the change of the music's volume that the game's code
-// makes right after the start, for a state that the change reaches (DseCode::change_calls). In a game with a
-// DseSongLoader, `name` is the path of the song's file and `bank` the path of its bank's file.
+// name in the pack's index, without the extension. For kCalls by name (DseCode::bgm_format), `name` is the name that
+// the calls pass, and the song takes the level of its state. `change` is the change of the music's volume that the
+// game's code makes right after the start, for a state that the change reaches (DseCode::change_calls). In a game with
+// a DseSongLoader, `name` is the path of the song's file and `bank` the path of its bank's file.
 struct DseStart
 {
     friend bool operator==(const DseStart&, const DseStart&) = default;
@@ -518,8 +544,9 @@ std::map<std::string, DseStart> DseTableStarts(const ntdlib::ntr::Rom& rom, cons
 // The stub at `code.stub`, or else at `code.hook`, and the offset of its words from its start: the song's number, then
 // 1 for a short piece, then the level of music where the stub starts music at a level (DseTakesLevel). For kName: the
 // song's name in kDseNameBytes. For kCalls: the song's number, and the word of a short piece where the game gives
-// `me_calls`, and the level where a call takes it. Where the game gives `change_calls`, the level follows in any case,
-// then the change's volume, 0 for a start without a change, and its frames. For a start of a game with a
+// `me_calls`, and the level where a call takes it (DSE's volume for kDseSongVolume). Where the game gives
+// `change_calls`, the level follows in any case, then the change's volume, 0 for a start without a change, and its
+// frames. The name of a start by name follows, in kDseNameBytes. For a start of a game with a
 // DseSongLoader: the path of the song's file and the path of its bank's, each in kDsePathBytes. That stub reads both
 // files with the game's read of a file, loads the song with the loader and the bank with DSE's load, starts the song at
 // the volume of its level with DSE's start, then waits for each frame and runs the game's work for it.
@@ -582,7 +609,8 @@ DseSet MakeDseSet(const ntdlib::ntr::Rom& rom, const DseCode& code, const DseStu
 // short piece or 0 for music where the library's song is a short piece or the level or the change differs, then the
 // level of music where it or the change differs from the library's, then the change's volume and frames, or two words
 // of 0 for music without a change, where the change differs. A start by name gives the name, padded with zeros to
-// kDseNameBytes. A start with a bank gives the song's path and the bank's, each padded with zeros to kDsePathBytes.
+// kDseNameBytes. A start with a bank gives the song's path and the bank's, each padded with zeros to kDsePathBytes. A
+// mini of kCalls by name takes the whole stub (BuildDseStub) in place of these words.
 std::vector<uint8_t> DseStartWords(const DseStart& start, const DseStart& library);
 
 // Whether the files of `a` and `b`, indices into `files`, have the same bytes: the songs, the banks in their order and

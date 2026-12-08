@@ -40,6 +40,7 @@
 #include "ntdlib/ntr/snd/driver.h"
 #include "ntdlib/ntr/sound.h"
 #include "ntdlib/sdat/formats.h"
+#include "xsflib/known_bugs.h"
 #include "xsflib/rip/length.h"
 
 #include "rip/arm_code.h"
@@ -52,7 +53,7 @@ namespace twosf::rip
 // the stub makes the call, or the result of the call before. Only a call after the first of its list may take that
 // result, as its first argument. An effect's calls (GameStart::effect_calls) also take the number of the sequence
 // archive, the sequence's index in it, its bank, the sound heap, and the archive's number shifted left by `value` bits
-// with the index in the bits below.
+// with the index in the bits below. A call stub with a text (BuildCallStub) also takes the text's address in the stub.
 struct StubArgument
 {
     enum class Kind : uint8_t
@@ -66,6 +67,7 @@ struct StubArgument
         kBank,
         kHeap,
         kPackedEntry,
+        kText,
     };
 
     friend bool operator==(const StubArgument&, const StubArgument&) = default;
@@ -169,20 +171,26 @@ struct GameStart
     uint32_t park = 0;
 };
 
-// A sequence that the game plays only after it starts its sound again with another setting. Before that sequence, a set
-// calls the game's start-up of its sound, `routine`, with `argument`, as the game does. The start-up makes the sound
-// heap again at the same address.
+// A sequence that the game plays only after it starts its sound again with another setting. Before that sequence, or
+// before every sequence where `sequence` is empty, a set calls the game's start-up of its sound, `routine`, as the game
+// does: with `argument` in r0, and with `second_argument` in r1 where one is given. The start-up makes the sound heap
+// again at the same address.
 struct SoundRestart
 {
-    uint32_t sequence = 0;
+    std::optional<uint32_t> sequence;
     uint32_t routine = 0;
     uint32_t argument = 0;
+    std::optional<uint32_t> second_argument;
 };
 
 // The game's routines that a set calls. A routine in Thumb code has bit 0 set.
 struct SdatCode
 {
     uint32_t update = 0; // NNS_SndMain
+
+    // Where the hook goes, where a game's row gives a place other than the update (GameHook in rip/game_streams.h): a
+    // routine that the boot reaches once the game's sound is ready. 0: the update. The stub never returns to it.
+    uint32_t hook = 0;
 
     // The update's first instruction. The hook replaces it. In Thumb code, its first two halfwords, the first in the
     // low half: the hook is a blx of two halfwords.
@@ -197,7 +205,7 @@ struct SdatCode
     uint32_t load = 0;              // without a loader: (sequence, 0xFF, heap, 1, null): 0 once loaded
 
     // The wait for a frame and its arguments: OS_WaitVBlankIntr(), OS_WaitIrq(1, 1), or for a game in FindSdatCode's
-    // table its wait, such as OS_SleepThread(NULL).
+    // table or with a row that gives the hook (GameHook) its wait, such as OS_SleepThread(NULL).
     uint32_t wait = 0;
     std::vector<uint32_t> wait_arguments;
 
@@ -219,8 +227,8 @@ struct SdatCode
     // The game's starts, for a game in FindSdatCode's table. The set then calls neither `start` nor a load.
     std::optional<GameStart> game_start;
 
-    // For a game in FindSdatCode's table of restarts, the sequence that the stub starts only after the game's sound
-    // starts again.
+    // The game's start-up of its sound that the stub calls again: before the restart's sequence, or before every
+    // sequence. From FindSdatCode's table of restarts, or from a game's row that gives one (GameHook::restart).
     std::optional<SoundRestart> restart;
 
     // For a game in the table of restarts whose start-up doesn't start with the table's words, the restart's sequence.
@@ -259,8 +267,10 @@ struct SoundArchive
 // update's first instruction can't run elsewhere (Relocatable, RelocatableThumb), or when the stub doesn't fit in the
 // decompressor's body. Without `sequences`, for a set without sequences, such as a set of a sound archive with streams
 // alone (HasSequences), the search of the SDK's start and load doesn't count, and the code starts no sequence
-// (StartsSequences).
-std::optional<SdatCode> FindSdatCode(const ntdlib::ntr::Rom& rom, std::string& error, bool sequences = true);
+// (StartsSequences). `wait` is the wait that a game's row gives (GameHook in rip/game_streams.h), with no arguments. It
+// comes before the table's wait and the search's, and the search's waits then don't count.
+std::optional<SdatCode> FindSdatCode(const ntdlib::ntr::Rom& rom, std::string& error, bool sequences = true,
+                                     std::optional<uint32_t> wait = std::nullopt);
 
 // Why the stub of a set of `code` doesn't fit in the start-up decompressor's body: the bytes of each, or nothing when
 // it fits. A game in the table of games is checked with its start blocks (SdatCode::start_block). Nothing for code that
@@ -307,8 +317,11 @@ bool Relocatable(uint32_t word);
 // update's first two halfwords, and the stub runs them in ARM state.
 std::optional<std::array<uint32_t, 2>> RelocatableThumb(uint32_t halves);
 
-// The word that the hook writes at the update's first instruction: a branch to the stub, or in Thumb code a blx to the
-// stub of two halfwords, the first in the low half. The blx enters ARM state.
+// The address of the hook: SdatCode::hook, or the update's.
+uint32_t HookAddress(const SdatCode& code);
+
+// The word that the hook writes at its address (HookAddress): a branch to the stub, or in Thumb code a blx to the stub
+// of two halfwords, the first in the low half. The blx enters ARM state.
 uint32_t HookWord(const SdatCode& code);
 
 // `rom`'s image as a DS runs it. A DS runs a DSi-enhanced image as a DS image: the copy has the unit code of a DS image
@@ -396,8 +409,9 @@ struct HookState
     std::optional<SoundHeap> heap;
 };
 
-// Boots `rom` on ntdlib's DS with `backup` in its card until the ARM9 reaches `update`, for at most 30 s. The sound
-// heap comes from the word `heap_word` where one is given (SoundHeapAt), and from the scan otherwise (FindSoundHeap).
+// Boots `rom` on ntdlib's DS with `backup` in its card until the ARM9 reaches `update`, the hook's address
+// (HookAddress), for at most 30 s. The sound heap comes from the word `heap_word` where one is given (SoundHeapAt), and
+// from the scan otherwise (FindSoundHeap).
 HookState BootToHook(const ntdlib::ntr::Rom& rom, uint32_t update, const ntdlib::ntr::BackupMemory& backup = {},
                      std::optional<uint32_t> heap_word = std::nullopt);
 
@@ -481,13 +495,13 @@ SetArchive MakeSetArchive(const ntdlib::sdat::Archive& archive, std::span<const 
 
 // The stub at `code.stub`, and where its word for the sound's number, `sound`, is from its start. With the game's
 // starts, the stub starts with the sound's start block (StartBlock, with `player`), and `heap` goes unused. Without
-// them, the stub loads the sequence into `heap` and starts it with the SDK's start, and with a restart it first calls
-// the game's start-up of its sound for the restart's sequence. A stream's stub calls `code.stream_start` with the
-// handle, the stream and 0, and `heap` goes unused. With the calls of the game's stream manager
-// (GameStart::stream_calls), a stream's stub makes them in place of the SDK's start, as direct calls with the stream's
-// number as a constant, and `sound_offset` goes unused: a stream's mini is its whole stub. Each frame, the stub calls
-// the wait with its arguments, then the update. Throws std::logic_error for a stream's stub of a game whose set
-// contains no streams (StartsStreams).
+// them, the stub loads the sequence into `heap` and starts it with the SDK's start. With a restart, it first calls the
+// game's start-up of its sound: for the restart's sequence, or for every sequence. A stream's stub calls
+// `code.stream_start` with the handle, the stream and 0, and `heap` goes unused. With the calls of the game's stream
+// manager (GameStart::stream_calls), a stream's stub makes them in place of the SDK's start, as direct calls with the
+// stream's number as a constant, and `sound_offset` goes unused: a stream's mini is its whole stub. Each frame, the
+// stub calls the wait with its arguments, then the update. Throws std::logic_error for a stream's stub of a game whose
+// set contains no streams (StartsStreams).
 struct SdatStub
 {
     std::vector<uint8_t> bytes;
@@ -499,20 +513,30 @@ SdatStub BuildSdatStub(const SdatCode& code, uint32_t heap, uint32_t sound, Soun
                        std::optional<uint32_t> player = std::nullopt);
 
 // A routine of the game that a stub calls once a frame after the wait (BuildCallStub), with `argument` in r0 where one
-// is given. Where `calls_update`, the game's routine calls the update itself, and the hook brings that call back to the
-// stub. Otherwise the stub calls the update after the routine, as the game's frame does.
+// is given: a constant or the word at an address of main memory (StubArgument). Where `calls_update`, the game's
+// routine calls the update itself, and the hook brings that call back to the stub. Otherwise the stub calls the update
+// after the routine, as the game's frame does. With `wait_last`, the frame waits after the update in place of before
+// the routine, in the order of a game whose frame waits last: the routine and the update follow the calls in the frame
+// of the calls.
 struct FrameRoutine
 {
     uint32_t routine = 0;
-    std::optional<uint32_t> argument;
+    std::optional<StubArgument> argument;
     bool calls_update = true;
+    bool wait_last = false;
 };
 
-// The stub at `code.stub` that makes `call` once, as a table's list makes its calls, then runs the frames as
+// The stub at `code.stub` that makes `calls` once, as a table's list makes its calls, then runs the frames as
 // BuildSdatStub's do. A mini of such a stub is the whole stub. With `frame`, each frame calls that routine of the game
 // after the wait (FrameRoutine), in place of the update or before it. Where the game's routine calls the update, the
-// stub runs the update and returns to it. Throws std::logic_error for an argument other than a constant or a word: the
-// stub has no sound, archive or heap to pass.
+// stub runs the update and returns to it. A `text` that isn't empty goes after the stub's code, with a 0 after it and
+// zeros up to a word's end, and an argument of the kind StubArgument::Kind::kText is its address. Throws
+// std::logic_error for an argument other than a constant, a word, the result of the call before or the text, and for
+// the text's argument without a text: the stub has no sound, archive or heap to pass.
+SdatStub BuildCallStub(const SdatCode& code, std::span<const StubCall> calls,
+                       std::optional<FrameRoutine> frame = std::nullopt, std::string_view text = {});
+
+// BuildCallStub with the one call `call`.
 SdatStub BuildCallStub(const SdatCode& code, const StubCall& call, std::optional<FrameRoutine> frame = std::nullopt);
 
 // For a game in the table of games, the stub's start block for `sound`, whose record names `player`, in the state
@@ -546,15 +570,18 @@ std::vector<const GameState*> StatesOf(const SdatCode& code, std::string_view la
 // halfwords. The SDK's overlay loader decompresses an overlay with the start-up decompressor. A kept overlay that the
 // image compresses therefore goes in decompressed, and its entry in the overlay table loses its compression flags.
 // `sound_word` gives the offset in the image of the stub's word for the sound's number, and `stub` the stub's offset.
+// The set's code plays the fix of each known bug of iNiS's stream player that `bugs` doesn't play, where ntdlib has the
+// change of the game's code for it (ntdlib::inis::CodeFixesOf), and `fixed_bugs` lists those bugs.
 struct SdatSet
 {
     std::vector<uint8_t> image;
     uint32_t stub = 0;
     uint32_t sound_word = 0;
+    std::vector<xsflib::KnownBug> fixed_bugs;
 };
 
 SdatSet MakeSdatSet(const ntdlib::ntr::Rom& rom, const SdatCode& code, const SdatStub& stub,
-                    const std::map<uint32_t, std::vector<uint8_t>>& files);
+                    const std::map<uint32_t, std::vector<uint8_t>>& files, xsflib::KnownBugs bugs = {});
 
 // The list of the driver's commands that the ARM9 sends with `word`, a word of the FIFO to the ARM7, read from
 // `memory`, the DS's main memory. Nothing for a word of another kind.
