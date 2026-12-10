@@ -54,11 +54,18 @@ void ApplyPatch(std::span<uint8_t> arm9, uint32_t base, const GamePatch& patch);
 std::vector<xsflib::KnownBug> ApplyCodeFixes(std::span<uint8_t> arm9, uint32_t base,
                                              std::span<const ntdlib::ntr::CodeFix> fixes, xsflib::KnownBugs bugs);
 
+// Thumb code that goes on in ARM state at the next word: bx pc, then a nop (mov r8, r8). It starts a stub of ARM code
+// at a hook in Thumb code, at a multiple of 4.
+inline constexpr uint32_t kThumbToArm = 0x46C04778;
+
 // b <target> at `address`, in ARM code.
 uint32_t Branch(uint32_t address, uint32_t target);
 
 // bl <target> at `address`, in ARM code.
 uint32_t BranchLink(uint32_t address, uint32_t target);
+
+// blx <target> at `address`, in ARM code: a call of the Thumb routine at `target`, a multiple of 2 with bit 0 clear.
+uint32_t BranchLinkExchange(uint32_t address, uint32_t target);
 
 // A call of the routine at `address`, in ARM code or, with bit 0 set, in Thumb code. It uses r12.
 void Call(ntdlib::arm::ArmAssembler& a, uint32_t address);
@@ -74,5 +81,9 @@ void EmitWords(ntdlib::arm::ArmAssembler& a, std::span<const uint8_t> bytes);
 // veneer. A stub with room for little more than its calls fits. An ARM routine takes Call's code. Call keeps its
 // veneer: the sets that call Thumb routines through it keep their bytes.
 void CallOnArm9(ntdlib::arm::ArmAssembler& a, uint32_t address);
+
+// A call of the routine at `address`, in ARM code or, with bit 0 set, in Thumb code, as one bl or blx with an offset.
+// The call uses no register and no literal. Throws std::logic_error when `address` is more than 32 MiB away.
+void CallDirect(ntdlib::arm::ArmAssembler& a, uint32_t address);
 
 } // namespace twosf::rip

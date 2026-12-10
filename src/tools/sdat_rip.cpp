@@ -38,6 +38,7 @@
 #include "rip/program_set.h"
 #include "rip/sdat_set.h"
 #include "rip/stream_set.h"
+#include "tools/hook_library.h"
 #include "tools/messages.h"
 #include "tools/set_files.h"
 
@@ -51,9 +52,6 @@ namespace ntr = ntdlib::ntr;
 namespace sdat = ntdlib::sdat;
 
 constexpr char kStreamExtension[] = ".strm";
-
-// The time after the hook within which a mini's sound must start.
-constexpr double kStartLimitSeconds = 10.0;
 
 // A sequence or a stream of the set.
 struct Job

@@ -56,9 +56,6 @@ namespace
 namespace dse = ntdlib::dse;
 namespace ntr = ntdlib::ntr;
 
-// The time after the hook within which a mini's song must start.
-constexpr double kStartLimitSeconds = 10.0;
-
 // A song of the set.
 struct Job
 {
@@ -1335,7 +1332,6 @@ std::size_t RunStreams(const Program& program, const rip::DseSet& set, const rip
                        unsigned threads, std::vector<StreamJob>& jobs)
 {
     const ntr::Rom set_rom = ntr::Rom::Parse(set.image);
-    const std::vector<ntr::BackupMemory> backups = rip::BackupsOf(boots);
     const auto analyze = [&](StreamJob& job)
     {
         const std::span<const uint8_t> file = program.rom->FileData(job.stream.file_id);
@@ -1370,29 +1366,13 @@ std::size_t RunStreams(const Program& program, const rip::DseSet& set, const rip
         std::map<uint32_t, rip::FileRanges> others = partial;
         others.erase(job.stream.file_id);
         const std::vector<std::pair<uint32_t, uint32_t>> kept = rip::KeptRanges(set_rom, others);
-        std::vector<rip::StreamRun> runs;
-        for (const rip::SetBoot& boot : boots)
-        {
-            const auto run_stream = [&]
-            {
-                return rip::RunStreamMini(image, boot.hook_clock, target, boot.seconds, boot.backup,
-                                          rip::KeptReadsCheck(kept, boot.hook_clock));
-            };
-            runs.push_back(rip::RunOnBoot(boot.backup, run_stream));
-        }
+        rip::StreamMiniResult result = rip::RunStreamMiniOnBoots(std::move(image), boots, target, kept, job.label);
+        job.error = std::move(result.error);
+        job.start_ms = result.start_ms;
+        job.level = result.level;
+        job.timing = std::move(result.timing);
 
-        job.error = rip::BootsError(backups, rip::StreamChecks(runs));
-        job.start_ms = runs.front().start_ms;
-        job.level = runs.front().level;
-        if (job.error)
-        {
-            return false;
-        }
-
-        job.timing = rip::StreamTiming(target.samples, target.loop_start, target.loop, runs.front().rate);
-        rip::PrintRenderReport(job.label, rip::TimeFromPlayer(std::move(image), job.start_ms, job.label, *job.timing));
-
-        return true;
+        return !job.error;
     };
     xsflib::cli::AnalysisSettings analysis;
     analysis.progress = "ran the streams'";

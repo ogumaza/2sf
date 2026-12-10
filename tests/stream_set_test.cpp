@@ -534,17 +534,18 @@ void TestSetupLoop()
 
 // The error of ReadCommandsAfterStart on `lists`, one after another, with the entries' `levels`, after the start of
 // hardware channels 6 and 7 at a timer of 0x200, for a stream whose player keeps its channels open where
-// `silence_ends`. Nothing when every list passes.
+// `silence_ends`, and whose game fades the channels in where `rising`. Nothing when every list passes.
 std::optional<std::string> AfterStartError(const std::vector<ntdlib::ntr::snd::CommandList>& lists,
                                            bool ends_in_run = false,
                                            const std::vector<twosf::rip::EntryLevel>& levels = {},
-                                           bool silence_ends = false)
+                                           bool silence_ends = false, bool rising = false)
 {
     twosf::rip::ChannelStart start;
     start.started = true;
     start.hardware = {6, 7};
     start.timer = 0x200;
     start.silence_ends = silence_ends;
+    start.rising = rising;
     std::optional<std::string> error;
     const auto fail = [&error](std::string message)
     {
@@ -567,8 +568,8 @@ ntdlib::ntr::snd::Command Command(ntdlib::ntr::snd::CommandId id, std::array<uin
 
 // The rule of a stream's run after the start, point by point: the starts and setups of the stream's channels (1), their
 // stops, unless the stream ends in the run (2), another timer (3), a volume of 0 or a second level (4), the commands of
-// a sequence, a player or a track, and the master volume (5). The pans, the alarms, the timers of other channels and
-// every command for other channels pass.
+// a sequence, of a player that plays a sequence or of a track, and the master volume (5). The pans, the alarms, the
+// timers of other channels and every command for other channels pass.
 void TestReadCommandsAfterStart()
 {
     using ntdlib::ntr::snd::CommandId;
@@ -621,15 +622,51 @@ void TestReadCommandsAfterStart()
                             Command(CommandId::kChannelVolume, {0x80, 100, 2, 0})}}) == second_level,
           "a second divider");
 
+    // 4, in a fade-in at the start: silence until the first level, then louder levels with the same divider, until a
+    // level repeats.
+    const auto volume = [](uint32_t value, uint32_t divider)
+    {
+        return ntdlib::ntr::snd::CommandList{Command(CommandId::kChannelVolume, {0xC0, value, divider, 0})};
+    };
+    Check(!AfterStartError({volume(0, 0), volume(40, 0), volume(80, 0), volume(127, 0), volume(127, 0)}, false, {},
+                           false, true),
+          "a fade-in from silence to a level that repeats");
+    Check(AfterStartError({volume(40, 0), volume(0, 0)}, false, {}, false, true) == silences,
+          "a volume of 0 after the first level of a fade-in");
+    Check(AfterStartError({volume(80, 0), volume(40, 0)}, false, {}, false, true) == second_level,
+          "a quieter level in a fade-in");
+    Check(AfterStartError({volume(40, 0), volume(80, 1)}, false, {}, false, true) == second_level,
+          "a louder level at another divider in a fade-in");
+    Check(AfterStartError({volume(40, 0), volume(40, 0), volume(80, 0)}, false, {}, false, true) == second_level,
+          "a louder level after a repeat ends the fade-in");
+    Check(AfterStartError({volume(0, 0), volume(40, 0)}) == silences, "a volume of 0 without a fade-in");
+
     // 5: the commands of a sequence, a player or a track, and the master volume.
     for (const CommandId id :
          {CommandId::kStartSequence, CommandId::kStopSequence, CommandId::kPrepareSequence,
-          CommandId::kStartPreparedSequence, CommandId::kPlayerParameter, CommandId::kTrackParameter,
+          CommandId::kStartPreparedSequence, CommandId::kTrackParameter,
           CommandId::kMuteTrack, CommandId::kPlayerLocalVariable, CommandId::kGlobalVariable, CommandId::kMasterVolume})
     {
         const std::optional<std::string> error = AfterStartError({{Command(id)}});
         Check(error && error->starts_with(prefix), "command " + std::to_string(static_cast<uint32_t>(id)) + " fails");
     }
+
+    // 5, a player's parameter: it fails for a player that plays a sequence, and passes for one that plays none.
+    const auto parameter_error = [](std::set<int> sequence_players)
+    {
+        twosf::rip::ChannelStart start;
+        start.started = true;
+        start.hardware = {6, 7};
+        start.sequence_players = std::move(sequence_players);
+        std::optional<std::string> error;
+        twosf::rip::ReadCommandsAfterStart(
+            {{Command(CommandId::kPlayerParameter, {0, ntdlib::ntr::snd::kPlayerFaderOffset, 0xFEE0, 2})}}, start,
+            false, [&error](std::string message) { error = std::move(message); });
+        return error;
+    };
+    const std::optional<std::string> fader_error = parameter_error({0});
+    Check(fader_error && fader_error->starts_with(prefix), "a fader of a player that plays a sequence");
+    Check(!parameter_error({1}), "a fader of a player that plays none");
 
     // The rest pass.
     Check(
@@ -1033,16 +1070,21 @@ std::vector<uint8_t> Channel6Arm7(bool tone)
 // An image with an archive of one stream as a file, `stream` (a silent one by default), whose boot sends the driver the
 // start of two channels only with a backup memory. Both channels play the stream's start, the zeros of main memory:
 // channel 6 at a timer of 0x200, channel 7 at `timer_7`. The list of the start ends with `start_rest`. When `later` has
-// commands, the boot sends them as a second list after the start. The image's ARM7 is `arm7`.
+// commands, the boot sends them as a second list after the start. When `early` has commands, the boot sends them as a
+// list first, then counts down kEarlyCount loops, several steps of the run (rip::kRunStep), before the start. The
+// image's ARM7 is `arm7`.
 std::vector<uint8_t> StreamStartWithBackupImage(uint32_t timer_7 = 0x100,
                                                 std::vector<uint8_t> arm7 = twosf::testing::Halts(),
                                                 const std::vector<std::vector<uint32_t>>& later = {},
                                                 std::vector<uint8_t> stream = StreamOf(false),
-                                                const std::vector<std::vector<uint32_t>>& start_rest = {})
+                                                const std::vector<std::vector<uint32_t>>& start_rest = {},
+                                                const std::vector<std::vector<uint32_t>>& early = {})
 {
     using ntdlib::ntr::snd::CommandId;
     constexpr uint32_t kList = twosf::testing::kArm9Base + 0x400;
     constexpr uint32_t kLaterList = kList + 0x100;
+    constexpr uint32_t kEarlyList = kList + 0x200;
+    constexpr uint32_t kEarlyCount = 0x200000;
     constexpr uint32_t kData = twosf::testing::kArm9Base + 0x1000;
     constexpr uint32_t kBufferWords = 0x200;
     constexpr int kTimerShift = 16;
@@ -1050,6 +1092,15 @@ std::vector<uint8_t> StreamStartWithBackupImage(uint32_t timer_7 = 0x100,
     arm::ArmAssembler a(twosf::testing::kArm9Base);
     const int halt = a.NewLabel();
     twosf::testing::EmitBackupCheck(a, halt);
+    if (!early.empty())
+    {
+        twosf::testing::EmitSendLists(a, {kEarlyList});
+        const int count = a.NewLabel();
+        a.LoadConstant(2, kEarlyCount);
+        a.Bind(count);
+        a.Sub(2, 2, 1, true);
+        a.B(count, arm::Condition::kNe);
+    }
     std::vector<uint32_t> lists = {kList};
     if (!later.empty())
     {
@@ -1068,6 +1119,8 @@ std::vector<uint8_t> StreamStartWithBackupImage(uint32_t timer_7 = 0x100,
     twosf::testing::EmitList(a, kList, start);
     twosf::testing::PadTo(a, kLaterList);
     twosf::testing::EmitList(a, kLaterList, later);
+    twosf::testing::PadTo(a, kEarlyList);
+    twosf::testing::EmitList(a, kEarlyList, early);
     twosf::testing::PadTo(a, kData + 4 * kBufferWords);
 
     sdat::ArchiveModel model;
@@ -1214,6 +1267,41 @@ void TestRunStreamMiniAfterStart()
           "a later level other than the start list's: " + lowered_error.value_or(""));
     Check(kept_error == "the stream's channels don't sound within 1 s of the boot",
           "the level of the start list again passes: " + kept_error.value_or(""));
+}
+
+// Rule 5 of ReadCommandsAfterStart in a run whose commands count only after the hook: a sequence that the boot starts
+// before the hook still counts, so a later fader of its player fails. A fader of a player with no sequence passes, and
+// the run then fails only because the stream doesn't sound. The hook comes after the early list and before the start.
+void TestRunStreamMiniSequenceBeforeHook()
+{
+    using ntdlib::ntr::snd::CommandId;
+    constexpr uint32_t kTimer = 0x200;
+    constexpr uint64_t kHookClock = twosf::rip::kRunStep; // the second step of the run: past the early list
+    const auto start_sequence = [](uint32_t player)
+    {
+        return std::vector<std::vector<uint32_t>>{{static_cast<uint32_t>(CommandId::kStartSequence), player, 0, 0, 0}};
+    };
+    const std::vector<std::vector<uint32_t>> fader = {{static_cast<uint32_t>(CommandId::kPlayerParameter), 0,
+                                                       ntdlib::ntr::snd::kPlayerFaderOffset, 0xFEE0, 2}};
+    const auto run = [&](const std::vector<std::vector<uint32_t>>& early)
+    {
+        const std::vector<uint8_t> image =
+            StreamStartWithBackupImage(kTimer, twosf::testing::Halts(), fader, StreamOf(false), {}, early);
+        const ntdlib::ntr::Rom rom = ntdlib::ntr::Rom::Parse(image);
+        const uint32_t archive = rom.Find("sound/sound_data.sdat")->id;
+        twosf::rip::StreamTarget target = twosf::rip::ArchiveStreamTarget(rom, archive, 0, {});
+        target.commands_after_hook = true;
+        return twosf::rip::RunStreamMini(image, kHookClock, archive, target, 1.0, twosf::testing::TestBackup())
+            .error;
+    };
+
+    const std::optional<std::string> same_player = run(start_sequence(0));
+    const std::optional<std::string> other_player = run(start_sequence(1));
+
+    Check(same_player == "a driver command after the start sets a player's or a track's volume, mute or parameter",
+          "a fader of the player of a sequence that starts before the hook: " + same_player.value_or(""));
+    Check(other_player == "the stream's channels don't sound within 1 s of the boot",
+          "a fader of a player with no sequence: " + other_player.value_or(""));
 }
 
 // The format and the repeat of a setup's fourth argument: a loop of 16-bit samples.
@@ -2023,6 +2111,7 @@ int main()
     TestRunStreamMiniWithBackup();
     TestRunStreamMiniSounded();
     TestRunStreamMiniAfterStart();
+    TestRunStreamMiniSequenceBeforeHook();
     TestRunStreamMiniHeadsAfterStart();
     TestRunStreamMiniPlayedHead();
     TestChainTargets();

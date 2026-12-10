@@ -20,6 +20,9 @@
 namespace twosf::tools
 {
 
+// The time after the hook within which a mini's sound must start.
+inline constexpr double kStartLimitSeconds = 10.0;
+
 // A set's image with the stub in place and the files given, each whole, by ID.
 using ImageOf = std::function<std::vector<uint8_t>(const std::map<uint32_t, std::vector<uint8_t>>& files)>;
 

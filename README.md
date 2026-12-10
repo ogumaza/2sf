@@ -7,7 +7,8 @@ music plays as it does in the game.
 
 `2sfrip` is the ripper. It supports Beat City, the games that play their music with the sound archive player of
 Nintendo's SDK from a sound archive (SDAT), nineteen games on Procyon Studio's Digital Sound Elements (DSE), Super
-Princess Peach on Nintendo SPD's sound driver and M&M's Break 'Em on a DS build of Krawall. The games on DSE are the
+Princess Peach on Nintendo SPD's sound driver, M&M's Break 'Em on a DS build of Krawall and the radio stations of Grand
+Theft Auto: Chinatown Wars. The games on DSE are the
 three Pokémon Mystery Dungeon: Explorers games, four Inazuma Eleven games, three Professor Layton games, three Shiren
 games, the three Luminous Arc games, Soma Bringer, Ni no Kuni and Nine Hours, Nine Persons, Nine Doors. More games
 and drivers will follow.
@@ -48,6 +49,7 @@ CPUs and the sound unit that runs the code of the game.
 | Nine Hours, Nine Persons, Nine Doors | USA (NTR-BSKE) | DSE | The music: 17 pieces, five of them at two or three levels, and 8 streams, three of them at two levels, then the sequence of M17_BGM_E_11 that the game never plays. `--effects` adds 1 streamed sound effect |
 | Super Princess Peach | USA (NTR-ASPE) | Nintendo SPD's | The music: 96 sounds of the music player and two variants |
 | M&M's Break 'Em | USA (NTR-A2VE), revisions 0 and 1 | Krawall, a DS build | The music: 23 pieces |
+| Grand Theft Auto: Chinatown Wars | USA (NTR-YGXE) | The game's stream manager | The five radio stations and the 8 other streams that the game plays at the music's volume. `--effects` adds 13 of the other 17 streams |
 | Pokémon Black | USA (TWL-IRBO) | The SDK's sound archive player, through the game's music manager | The music: 240 minis, with a mini for each state of a field piece's tracks that the game sets, and the two pieces of its download-play program with the minigame's last 20 s |
 | Pokémon White | USA (TWL-IRAO) | The SDK's sound archive player, through the game's music manager | The music: 240 minis, with a mini for each state of a field piece's tracks that the game sets, and the two pieces of its download-play program with the minigame's last 20 s |
 | Pokémon Black 2 | USA (TWL-IREO) | The SDK's sound archive player, through the game's music manager | The music: 350 minis of sequences, with a mini for each state of a field piece's tracks and the two pieces of its download-play program with the minigame's last 20 s, and the title screen's stream |
@@ -243,6 +245,8 @@ Beat City's sets also play in vio2sf 0.26.2, the usual 2SF component for foobar2
 - The stream minis of the Professor Layton and Inazuma Eleven games, such as the title music of Inazuma Eleven, end at
   once with no sound in vio2sf 0.26.2 (32-bit foobar2000 on Windows).
 - The sets of M&M's Break 'Em stay silent in vio2sf 0.26.2. They play only in 2sf's player.
+- The minis of Grand Theft Auto: Chinatown Wars end at once with no sound in vio2sf, like the stream minis of the
+  Professor Layton and Inazuma Eleven games.
 - The minis tried of Nine Hours, Nine Persons, Nine Doors (a song and a stream), Osu! Tatakae! Ouendan 2 and Osu!
   Tatakae! Ouendan (two each) end at once with no sound in vio2sf 0.26.2. So does Elite Beat Agents' `SS15A`, while its
   `SS07` plays.
@@ -256,6 +260,7 @@ Components and install 2sf's component:
 
 - the sets of Phantom Hourglass, Spirit Tracks and Four Swords Anniversary Edition
 - the sets of M&M's Break 'Em
+- the sets of Grand Theft Auto: Chinatown Wars
 - the sets of Nine Hours, Nine Persons, Nine Doors, Elite Beat Agents, Osu! Tatakae! Ouendan and Osu! Tatakae! Ouendan 2
 - the stream minis of the Professor Layton and Inazuma Eleven games
 
@@ -536,6 +541,33 @@ names. The game plays its sound effects as samples, with no sequence. `--effects
 recognises both revisions of the game by their code and checks the instructions of the main loop. It runs every mini on
 its model of the DS: the play routine has to return, and the stream has to run. The length comes from a model of
 Krawall's player: the start of the piece and two passes of its loop.
+
+### Grand Theft Auto: Chinatown Wars
+
+Chinatown Wars keeps its files in a container, `ROM.WAD`, with an index, `ROM.TOC`. Its music is 30 streams in one file
+of the container, with a table of the streams in another. Most of the streams are IMA-ADPCM and the rest 8-bit PCM,
+nearly all at 16,000 samples a second. The game's stream manager decodes each stream in chunks into a buffer, and one
+channel plays the buffer as 8-bit PCM.
+
+The library is the image of the game with `ROM.WAD` at its size. It keeps the parts of the container that the start-up
+reads, and the stream file is zeros. Each mini has a second library of its own that contains its stream at its place in
+the container. A stub replaces the start-up of the game where the game would set up its save. It sets the options of a
+new game, requests the stream from the stream manager, and then runs the sound's part of the game's frame, 30 times a
+second. The set changes two places in the game's code: the call of the radio of the player's car, which reads the game's
+world, and the choice of a station's level, which reads the player's state. A station then fades in to the level that it
+has when the game doesn't lower the radio. The other streams start at their full level, as the game starts them. The
+stub also ends a count of the game's first 30 frames, during which the game holds every stream silent.
+
+The set contains the five radio stations, `Station 1` to `Station 5` in the order of the game's table, then the other
+streams that the game plays at the music's volume, named `Song` and the stream's number. `--effects` adds the streams
+that the game plays at the volume of the sound effects, named `Effect` and the stream's number. Four of them are left
+out: three start with silence, which the checks can't tell from an empty buffer, and the game keeps the fourth silent.
+`2sfrip` runs every mini on its model of the DS: the stream's channel has to play the start of the stream as the game
+decodes it, and the level may only rise to the level that the stream keeps.
+
+Each stream loops: after the last whole chunk of the stream, the stream manager starts it again a few blocks in, at a
+place that it works out from the game's clock. The loop tags therefore come within one chunk, about 3 s, of the game.
+The length is two passes of the stream.
 
 ### Games that run only on the DSi
 

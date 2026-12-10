@@ -44,6 +44,7 @@
 #include "tools/sdat_rip.h"
 #include "tools/set_files.h"
 #include "tools/spd_rip.h"
+#include "tools/wad_rip.h"
 
 namespace
 {
@@ -59,7 +60,8 @@ constexpr char kUsage[] =
     "The game's sound driver plays it.\n"
     "\n"
     "Games: Beat City (USA), the three Pokémon Mystery Dungeon: Explorers games (USA), Super Princess\n"
-    "Peach (USA), M&M's Break 'Em (USA), and games on the SDK's sound archives (SDAT) whose sound\n"
+    "Peach (USA), M&M's Break 'Em (USA), the radio stations and music streams of Grand Theft Auto:\n"
+    "Chinatown Wars (USA), and games on the SDK's sound archives (SDAT) whose sound\n"
     "routines 2sfrip finds, such as The Legend of Zelda: Phantom Hourglass (USA), Spirit Tracks (USA,\n"
     "Europe), Four Swords Anniversary Edition (USA, Europe), Pokémon Mystery Dungeon: Blue Rescue Team\n"
     "(USA), Pokémon Diamond, Pearl, Platinum, HeartGold, SoulSilver, Black, White, Black 2 and White 2\n"
@@ -246,11 +248,12 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
         const bool dse = twosf::rip::ListsDseGame(game_code);
         const bool spd = twosf::rip::ListsSpdGame(game_code);
         const bool krawall = twosf::rip::ListsKrawallGame(game_code);
+        const bool wad_streams = twosf::rip::ListsWadStreamGame(game_code);
 
         // Only the games on DSE and on the SDK's sound archives take fixes of their driver's known bugs. Their rips say
         // whether the game takes one.
         const xsflib::KnownBugs bugs(o.known_bugs, false);
-        const bool sdat = !dse && !spd && !krawall && !twosf::rip::ListsUniversomoGame(game_code);
+        const bool sdat = !dse && !spd && !krawall && !wad_streams && !twosf::rip::ListsUniversomoGame(game_code);
         if (!dse && !sdat)
         {
             twosf::tools::ReportFixedBugs({}, bugs);
@@ -281,6 +284,11 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
         if (krawall)
         {
             return twosf::tools::RipKrawall(input, rom, o, o.effects, names);
+        }
+
+        if (wad_streams)
+        {
+            return twosf::tools::RipWadStreams(input, rom, o, o.effects, names);
         }
 
         std::string error;

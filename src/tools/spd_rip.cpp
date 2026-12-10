@@ -40,9 +40,6 @@ namespace
 namespace ntr = ntdlib::ntr;
 namespace spd = ntdlib::spd;
 
-// The time after the hook within which a mini's sound must start.
-constexpr double kStartLimitSeconds = 10.0;
-
 // The player that plays the music.
 constexpr int kMusicPlayer = 0;
 

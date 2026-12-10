@@ -37,6 +37,7 @@
 #include "xsflib/text.h"
 
 #include "rip/boots.h"
+#include "rip/mini_render.h"
 #include "rip/sdat_set.h"
 
 namespace twosf::rip
@@ -297,6 +298,10 @@ std::optional<std::string> ChangeAfterStart(const ntr::snd::Command& command, Ch
                 start.level = start.level.value_or(level);
                 return std::nullopt;
             }
+            if (silent && start.rising && !start.level)
+            {
+                return std::nullopt;
+            }
             if (silent)
             {
                 return "silences one of the stream's channels";
@@ -305,14 +310,28 @@ std::optional<std::string> ChangeAfterStart(const ntr::snd::Command& command, Ch
             {
                 return "sounds one of the stream's channels after the stream's end";
             }
+            if (start.level && start.rising && level.divider == start.level->divider &&
+                (level.volume & ChannelLevel::kVolumeBits) > (start.level->volume & ChannelLevel::kVolumeBits))
+            {
+                start.level = level;
+                return std::nullopt;
+            }
             if (start.level && *start.level != level)
             {
                 return "sets a second level for the stream's channels";
             }
 
+            start.rising = start.rising && !start.level;
             start.level = level;
             return std::nullopt;
         }
+
+    case CommandId::kPlayerParameter:
+        if (!start.sequence_players.contains(ntr::snd::PlayerOf(command)))
+        {
+            return std::nullopt;
+        }
+        return Interference(command.id);
 
     default:
         return Interference(command.id);
@@ -1287,6 +1306,7 @@ StreamRun RunStreamMini(std::span<const uint8_t> image, uint64_t hook_clock, con
     check(*machine, fail);
     StreamFileReads reads(first.file_start, first.file_end);
     ChannelStart start;
+    start.rising = target.rises_at_start;
     machine->on_card_read = [guard = std::move(machine->on_card_read), &reads, &start](uint32_t address, uint32_t bytes)
     {
         guard(address, bytes);
@@ -1316,10 +1336,21 @@ StreamRun RunStreamMini(std::span<const uint8_t> image, uint64_t hook_clock, con
     // without a loop at its end.
     machine->on_fifo_word = [&](bool to_arm7, uint32_t word)
     {
-        const bool from_boot = target.played_head || !target.commands_after_hook;
-        const bool counts = to_arm7 && (from_boot || machine->Clock() >= hook_clock);
-        const std::optional<ntr::snd::CommandList> list = counts ? SoundCommands(memory, word) : std::nullopt;
+        const std::optional<ntr::snd::CommandList> list = to_arm7 ? SoundCommands(memory, word) : std::nullopt;
         if (!list)
+        {
+            return;
+        }
+        // A sequence counts from the boot on, before the hook too: it may still play after the stream's start.
+        for (const ntr::snd::Command& command : *list)
+        {
+            if (command.id == CommandId::kStartSequence || command.id == CommandId::kPrepareSequence)
+            {
+                start.sequence_players.insert(ntr::snd::PlayerOf(command));
+            }
+        }
+        const bool from_boot = target.played_head || !target.commands_after_hook;
+        if (!from_boot && machine->Clock() < hook_clock)
         {
             return;
         }
@@ -1539,6 +1570,43 @@ CardReadCheck KeptReadsCheck(std::vector<std::pair<uint32_t, uint32_t>> kept, ui
             }
         };
     };
+}
+
+StreamMiniResult RunStreamMiniOnBoots(std::vector<uint8_t> image, std::span<const SetBoot> boots,
+                                      const StreamTarget& target,
+                                      const std::vector<std::pair<uint32_t, uint32_t>>& kept,
+                                      const std::string& label)
+{
+    std::vector<StreamRun> runs;
+    for (const SetBoot& boot : boots)
+    {
+        const auto run_stream = [&]
+        {
+            return RunStreamMini(image, boot.hook_clock, target, boot.seconds, boot.backup,
+                                 KeptReadsCheck(kept, boot.hook_clock));
+        };
+        runs.push_back(RunOnBoot(boot.backup, run_stream));
+    }
+
+    StreamMiniResult result;
+    result.error = BootsError(BackupsOf(boots), StreamChecks(runs));
+    result.start_ms = runs.front().start_ms;
+    result.level = runs.front().level;
+    if (result.error)
+    {
+        return result;
+    }
+    // A fade-in may start from silence (rule 4 of ReadCommandsAfterStart): the stream must sound by the run's end.
+    if (target.rises_at_start && (!result.level || (result.level->volume & ChannelLevel::kVolumeBits) == 0))
+    {
+        result.error = "the game keeps the stream's channel silent";
+        return result;
+    }
+
+    result.timing = StreamTiming(target.samples, target.loop_start, target.loop, runs.front().rate);
+    PrintRenderReport(label, TimeFromPlayer(std::move(image), result.start_ms, label, *result.timing));
+
+    return result;
 }
 
 StreamRun RunStreamMini(std::span<const uint8_t> image, uint64_t hook_clock, uint32_t archive_file, uint32_t stream,

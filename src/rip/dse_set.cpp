@@ -985,9 +985,7 @@ constexpr uint32_t kThumbCallFirst = 0xF000;
 constexpr uint32_t kThumbCallSecondMask = 0xE800;
 constexpr uint32_t kThumbCallSecond = 0xE800;
 
-// Thumb code that goes on in ARM state at the next word: bx pc, then a nop (mov r8, r8). ARM code that jumps to the
-// address in the next word: ldr pc, [pc, #-4].
-constexpr uint32_t kThumbToArm = 0x46C04778;
+// ARM code that jumps to the address in the next word: ldr pc, [pc, #-4].
 constexpr uint32_t kJumpToNextWord = 0xE51FF004;
 constexpr uint32_t kBlMask = 0xFF000000;
 constexpr uint32_t kBl = 0xEB000000;

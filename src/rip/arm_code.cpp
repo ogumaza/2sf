@@ -15,6 +15,7 @@
 #include "ntdlib/ntr/code.h"
 #include "xsflib/bytes.h"
 #include "xsflib/known_bugs.h"
+#include "xsflib/text.h"
 
 namespace twosf::rip
 {
@@ -99,6 +100,15 @@ uint32_t BranchLink(uint32_t address, uint32_t target)
     return Branch(address, target) | kLinkBit;
 }
 
+uint32_t BranchLinkExchange(uint32_t address, uint32_t target)
+{
+    constexpr uint32_t kBlx = 0xFA000000;
+    constexpr uint32_t kHalfwordBit = 0x01000000;
+    constexpr uint32_t kOffsetBits = 0x00FFFFFF;
+    const uint32_t offset = target - (address + 8);
+    return kBlx | ((offset & 2) != 0 ? kHalfwordBit : 0) | ((offset >> 2) & kOffsetBits);
+}
+
 void Call(ntdlib::arm::ArmAssembler& a, uint32_t address)
 {
     a.LoadConstant(kScratch, address);
@@ -144,6 +154,21 @@ void CallOnArm9(ntdlib::arm::ArmAssembler& a, uint32_t address)
     constexpr uint32_t kBlxScratch = 0xE12FFF30 | kScratch; // blx r12
     a.LoadConstant(kScratch, address);
     a.Word(kBlxScratch);
+}
+
+void CallDirect(ntdlib::arm::ArmAssembler& a, uint32_t address)
+{
+    constexpr int64_t kReach = int64_t{1} << 25;
+    const uint32_t here = a.Here();
+    const uint32_t target = address & ~1u;
+    const int64_t offset = int64_t{target} - (int64_t{here} + 8);
+    if (offset < -kReach || offset >= kReach)
+    {
+        throw std::logic_error("a call from " + xsflib::Hex(here, 8, true) + " can't reach " +
+                               xsflib::Hex(address, 8, true));
+    }
+
+    a.Word((address & 1) != 0 ? BranchLinkExchange(here, target) : BranchLink(here, target));
 }
 
 } // namespace twosf::rip

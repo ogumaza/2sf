@@ -124,6 +124,8 @@ struct ChannelStart
     std::set<uint32_t> others;
     bool silence_ends = false;
     bool ended = false;
+    bool rising = false; // whether the level may still rise, in a fade-in at the start (StreamTarget::rises_at_start)
+    std::set<int> sequence_players; // the players on which the run starts or prepares a sequence, from the boot on
 };
 
 // Reads `list`, a list of the driver's commands, into `start`, up to the command that starts the timers of a hardware
@@ -152,10 +154,13 @@ std::size_t ReadCommands(const ntdlib::ntr::snd::CommandList& list, std::span<co
 // 3. a command that sets another timer for one of them than the start's: the length tag uses the start's rate;
 // 4. a command that sets the volume of one of them to 0, or sets a level that differs from the first level after the
 //    start command: a fade sends several levels. The stream player sends the first level in the start list, after
-//    the start command, or sends none. With `levels`, the levels of the entries that fit the command's time
-//    (EntryLevels::At), a volume command for them passes when its level is one of those, a volume of 0 included, and
-//    fails otherwise;
-// 5. a command of Interference (rip/sdat_set.h) other than a channel's volume. The stream player sends none of them.
+//    the start command, or sends none. Where `start` sets `rising`, a volume of 0 passes until the first level, and
+//    each level that is louder than the one before, with the same divider, passes until a level repeats: a fade-in at
+//    the start. With `levels`, the levels of the entries that fit the command's time (EntryLevels::At), a volume
+//    command for them passes when its level is one of those, a volume of 0 included, and fails otherwise;
+// 5. a command of Interference (rip/sdat_set.h) other than a channel's volume. The stream player sends none of them. A
+//    player's parameter passes for a player on which the run plays no sequence (ChannelStart::sequence_players): it
+//    changes nothing that sounds.
 // Where `start` sets `silence_ends`, a volume of 0 passes like a stop under `ends_in_run`, and either ends the stream.
 // A level above 0 for one of the stream's channels after that end fails, and so does a level above 0 for one of the
 // `others`. Every other command passes: the pans, the alarms and the timers of other channels, and every command for
@@ -257,6 +262,7 @@ struct StreamTarget
     bool heads_after_start = false;   // whether the stream player fills the channels' buffers after their start
     bool played_head = false;         // whether the run finds the start and a chain's joins by the heads (PlayedHeads)
     bool channels_open = false;       // whether the stream player keeps its channels open from the hook on
+    bool rises_at_start = false;      // whether the game fades the stream's channels in after the start (ChannelStart)
 
     // For a game that plays lists: the words that the game's list must hold once the stream sounds.
     std::optional<ListWords> list;
@@ -557,6 +563,27 @@ StreamRun RunStreamMini(std::span<const uint8_t> image, uint64_t hook_clock, con
 // The check of the card's reads of a set without a sound archive: from `hook_clock` on, each read must reach one of
 // `kept`, the ranges that the set keeps (KeptRanges).
 CardReadCheck KeptReadsCheck(std::vector<std::pair<uint32_t, uint32_t>> kept, uint64_t hook_clock);
+
+// What the runs of a stream mini give (RunStreamMiniOnBoots): why the mini fails, the time of its start from the boot,
+// the level of its channels and, for a mini that passes, the timing of its stream. The start and the level come from
+// the boot with no backup memory.
+struct StreamMiniResult
+{
+    std::optional<std::string> error;
+    double start_ms = 0;
+    std::optional<ChannelLevel> level;
+    std::optional<xsflib::rip::Timing> timing;
+};
+
+// Runs the stream mini `image` of a set without a sound archive on each of `boots`, in their order: RunStreamMini with
+// the check of KeptReadsCheck over `kept`. The mini fails the check over the boots (BootsError of StreamChecks), and a
+// target that `rises_at_start` also fails when its channels end the run on the first boot without a level above 0.
+// A mini that passes gets the timing of its stream (StreamTiming) at the rate of the first run, with the first sounds
+// from the render of 2sf's player (TimeFromPlayer). Prints the render's report about the mini `label`.
+StreamMiniResult RunStreamMiniOnBoots(std::vector<uint8_t> image, std::span<const SetBoot> boots,
+                                      const StreamTarget& target,
+                                      const std::vector<std::pair<uint32_t, uint32_t>>& kept,
+                                      const std::string& label);
 
 // RunStreamMini with the target of `stream` of the set's sound archive (ArchiveStreamTarget).
 StreamRun RunStreamMini(std::span<const uint8_t> image, uint64_t hook_clock, uint32_t archive_file, uint32_t stream,
