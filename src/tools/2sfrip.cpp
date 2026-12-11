@@ -320,9 +320,14 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
             return twosf::tools::Refuse(input, "no song to rip");
         }
 
-        // The library, and the boots that the minis run on.
-        const std::optional<twosf::rip::MainLoopSet> library =
-            twosf::rip::MakeMainLoopSet(rom, profile->game, twosf::rip::BuildStub(*profile), error);
+        // The library, and the boots that the minis run on. The game and the library boot on each backup memory.
+        std::optional<twosf::rip::MainLoopSet> library;
+        {
+            twosf::rip::BootProgress progress =
+                twosf::tools::ReportMainLoopBoots(2 * twosf::rip::BootBackups(rom.Header().game_code).size());
+            library =
+                twosf::rip::MakeMainLoopSet(rom, profile->game, twosf::rip::BuildStub(*profile), error, &progress);
+        }
         if (!library)
         {
             return twosf::tools::Refuse(input, error);

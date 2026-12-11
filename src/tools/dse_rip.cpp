@@ -1438,10 +1438,18 @@ std::optional<ProgramSet> RipProgram(const Program& program, dse::Build build, c
     {
         const rip::DseSet full = rip::MakeDseSet(rom, code, stub, rip::WholeFiles(rom, rip::EveryFile(rom)), bugs);
         const ntr::BackupMemory none;
-        const rip::HookBoot game = rip::RunOnBoot(none, [&] { return rip::BootTo(rom, hook, none); });
         const ntr::Rom full_rom = ntr::Rom::Parse(full.image);
-        const rip::HookBoot full_hook = rip::RunOnBoot(none, [&] { return rip::BootTo(full_rom, hook, none); });
-        const rip::SetBoot boot = {none, full_hook.clock, game.seconds + kStartLimitSeconds};
+        const rip::SetBoot boot = [&]
+        {
+            rip::BootProgress progress = ReportGameBoots(2);
+            const rip::HookBoot game = rip::RunOnBoot(none, [&] { return rip::BootTo(rom, hook, none); });
+            progress.Booted();
+            const rip::HookBoot full_hook = rip::RunOnBoot(none, [&] { return rip::BootTo(full_rom, hook, none); });
+            progress.Booted();
+
+            return rip::SetBoot{none, full_hook.clock, game.seconds + kStartLimitSeconds};
+        }();
+
         if (std::optional<std::string> failed =
                 AddReadRanges(code, full, library, boot, files, jobs, o.jobs, *song_files))
         {

@@ -251,6 +251,21 @@ std::string BootName(const ntr::BackupMemory& backup)
     return "with a blank backup memory of " + size;
 }
 
+BootProgress::BootProgress(std::size_t boots, std::FILE* stream, std::chrono::steady_clock::duration interval)
+    : boots_(boots), ticker_(stream, interval, [this] { return Line(); })
+{
+}
+
+void BootProgress::Booted()
+{
+    booted_++;
+}
+
+std::string BootProgress::Line() const
+{
+    return "  booted " + std::to_string(booted_) + " of " + std::to_string(boots_);
+}
+
 std::string OnBoot(const ntr::BackupMemory& backup)
 {
     return NoBackupMemory(backup) ? "" : " (the boot " + BootName(backup) + ")";

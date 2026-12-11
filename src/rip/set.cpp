@@ -176,8 +176,16 @@ std::optional<SetImage> MakeSetImage(const ntdlib::ntr::Rom& rom, const MainLoop
 }
 
 std::optional<MainLoopSet> MakeMainLoopSet(const ntdlib::ntr::Rom& rom, const MainLoopGame& game, const Stub& stub,
-                                           std::string& error)
+                                           std::string& error, BootProgress* progress)
 {
+    const auto booted = [progress]
+    {
+        if (progress)
+        {
+            progress->Booted();
+        }
+    };
+
     const std::optional<SetImage> whole = MakeSetImage(rom, game, stub, EveryFile(rom), error);
     if (!whole)
     {
@@ -196,6 +204,7 @@ std::optional<MainLoopSet> MakeMainLoopSet(const ntdlib::ntr::Rom& rom, const Ma
             return BootToMainLoop(whole_rom, game, backup);
         };
         const MainLoopBoot& boot = boots.emplace_back(RunOnBoot(backup, boot_whole));
+        booted();
         if (!boot.reached)
         {
             error = "the boot doesn't reach the main loop within 10 seconds" + OnBoot(backup);
@@ -219,6 +228,7 @@ std::optional<MainLoopSet> MakeMainLoopSet(const ntdlib::ntr::Rom& rom, const Ma
             return BootToMainLoop(set_rom, game, backup);
         };
         set_boots.push_back(RunOnBoot(backup, boot_set));
+        booted();
     }
 
     if (const std::optional<std::size_t> unlike = DifferentBoot(boots, set_boots))

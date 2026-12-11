@@ -490,10 +490,10 @@ struct FullBoots
 };
 
 // Boots the full image of `rom` on each of `backups`: the set's image with `stub`, the fixes of the known bugs that
-// `bugs` doesn't play and every file of the game kept whole.
+// `bugs` doesn't play and every file of the game kept whole. Counts each boot in `progress`.
 FullBoots BootFullImage(const ntr::Rom& rom, const rip::SdatCode& code, const rip::SdatStub& stub,
                         const rip::SoundArchive& found, std::span<const ntr::BackupMemory> backups,
-                        xsflib::KnownBugs bugs)
+                        xsflib::KnownBugs bugs, rip::BootProgress& progress)
 {
     const rip::SdatSet full = rip::MakeSdatSet(rom, code, stub, rip::WholeFiles(rom, rip::EveryFile(rom)), bugs);
     const ntr::Rom full_rom = ntr::Rom::Parse(full.image);
@@ -505,6 +505,7 @@ FullBoots BootFullImage(const ntr::Rom& rom, const rip::SdatCode& code, const ri
             return rip::BootToHook(full_rom, rip::HookAddress(code), backup, code.heap_word);
         };
         boots.hooks.push_back(rip::RunOnBoot(backup, boot_to_hook));
+        progress.Booted();
     }
 
     boots.read = rip::FilesRead(full_rom, found, boots.hooks);
@@ -1327,7 +1328,8 @@ std::optional<std::map<uint32_t, uint32_t>> StreamOffsets(const Game& game, cons
 std::optional<std::string> MakeLibrary(const Game& game, const rip::SdatStub& stub, const std::vector<Job>& jobs,
                                        Library& library)
 {
-    const FullBoots full = BootFullImage(game.rom, game.code, stub, game.found, game.backups, game.bugs);
+    rip::BootProgress progress = ReportLibraryBoots(2 * game.backups.size());
+    const FullBoots full = BootFullImage(game.rom, game.code, stub, game.found, game.backups, game.bugs, progress);
     for (std::size_t i = 0; i < game.backups.size(); i++)
     {
         if (const std::optional<std::string> problem =
@@ -1356,6 +1358,7 @@ std::optional<std::string> MakeLibrary(const Game& game, const rip::SdatStub& st
             return rip::BootToHook(set_rom, rip::HookAddress(game.code), backup, game.code.heap_word);
         };
         set_hooks.push_back(rip::RunOnBoot(backup, boot_to_hook));
+        progress.Booted();
     }
 
     if (const std::optional<std::size_t> unlike = rip::UnlikeHookBoot(full.hooks, set_hooks))
@@ -1429,9 +1432,9 @@ std::vector<Job> ProgramJobs(const rip::Program& program, const xsflib::cli::Rip
     return jobs;
 }
 
-// Boots `rom`, an image of a program's set, on each of `backups` to the hook.
+// Boots `rom`, an image of a program's set, on each of `backups` to the hook. Counts each boot in `progress`.
 std::vector<rip::HookState> BootProgram(const ntr::Rom& rom, const rip::SdatCode& code,
-                                        std::span<const ntr::BackupMemory> backups)
+                                        std::span<const ntr::BackupMemory> backups, rip::BootProgress& progress)
 {
     std::vector<rip::HookState> hooks;
     for (const ntr::BackupMemory& backup : backups)
@@ -1441,6 +1444,7 @@ std::vector<rip::HookState> BootProgram(const ntr::Rom& rom, const rip::SdatCode
             return rip::BootToHook(rom, rip::HookAddress(code), backup, code.heap_word);
         };
         hooks.push_back(rip::RunOnBoot(backup, boot_to_hook));
+        progress.Booted();
     }
 
     return hooks;
@@ -1477,8 +1481,14 @@ std::optional<ProgramParts> RipProgram(const std::string& input, const rip::Prog
     const ntr::Rom full_rom = ntr::Rom::Parse(full.image);
     const ntr::Rom set_rom = ntr::Rom::Parse(set.image);
     const std::vector<ntr::BackupMemory> backups = rip::BootBackups(set_rom.Header().game_code);
-    const std::vector<rip::HookState> full_hooks = BootProgram(full_rom, code, backups);
-    const std::vector<rip::HookState> set_hooks = BootProgram(set_rom, code, backups);
+    std::vector<rip::HookState> full_hooks;
+    std::vector<rip::HookState> set_hooks;
+    {
+        rip::BootProgress progress = ReportLibraryBoots(2 * backups.size(), program.name);
+        full_hooks = BootProgram(full_rom, code, backups, progress);
+        set_hooks = BootProgram(set_rom, code, backups, progress);
+    }
+
     for (std::size_t i = 0; i < backups.size(); i++)
     {
         if (const std::optional<std::string> problem = rip::HookProblem(full_hooks[i], full_hooks.front().heap))
@@ -1805,17 +1815,21 @@ int RipDsImage(const std::string& input, const ntr::Rom& rom, const xsflib::cli:
     const ntr::Rom boot_rom = ntr::Rom::Parse(boot_image);
     const std::vector<ntr::BackupMemory> backups = rip::BootBackups(rom.Header().game_code);
     std::vector<rip::HookState> hooks;
-    for (const ntr::BackupMemory& backup : backups)
     {
-        const auto boot_to_hook = [&]
+        rip::BootProgress progress = ReportGameBoots(backups.size());
+        for (const ntr::BackupMemory& backup : backups)
         {
-            return rip::BootToHook(boot_rom, rip::HookAddress(*code), backup, code->heap_word);
-        };
-        const rip::HookState& boot = hooks.emplace_back(rip::RunOnBoot(backup, boot_to_hook));
-        if (const std::optional<std::string> problem =
-                rip::HookProblem(boot, hooks.front().heap, rip::StartsSequences(*code)))
-        {
-            return RefuseGame(input, *problem + rip::OnBoot(backup));
+            const auto boot_to_hook = [&]
+            {
+                return rip::BootToHook(boot_rom, rip::HookAddress(*code), backup, code->heap_word);
+            };
+            const rip::HookState& boot = hooks.emplace_back(rip::RunOnBoot(backup, boot_to_hook));
+            progress.Booted();
+            if (const std::optional<std::string> problem =
+                    rip::HookProblem(boot, hooks.front().heap, rip::StartsSequences(*code)))
+            {
+                return RefuseGame(input, *problem + rip::OnBoot(backup));
+            }
         }
     }
 

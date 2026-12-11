@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 // The messages that 2sfrip's rips of every driver print: a refusal, a count with its noun, the known bugs that a set
-// fixes, and the minis that fail their runs. RunMiniJobs runs the minis and prints those that fail.
+// fixes, the lines of the long stages, and the minis that fail their runs. RunMiniJobs runs the minis and prints those
+// that fail.
 
 #pragma once
 
@@ -14,6 +15,8 @@
 
 #include "xsflib/cli/length_analysis.h"
 #include "xsflib/known_bugs.h"
+
+#include "rip/boots.h"
 
 namespace twosf::tools
 {
@@ -32,6 +35,19 @@ std::string CountOf(std::size_t count, std::string_view one, std::string_view ma
 // `fixed` is empty, prints the warning that --fix-driver-bugs changes nothing, with `why`.
 void ReportFixedBugs(std::span<const xsflib::KnownBug> fixed, const xsflib::KnownBugs& bugs,
                      std::string_view why = "this game takes no fix");
+
+// Prints "booting the game to the hook (4 boots)": the line before the boots that start a rip, with their count. The
+// boots take seconds, and the line shows what runs meanwhile. Returns the progress of the boots (rip::BootProgress).
+[[nodiscard]] rip::BootProgress ReportGameBoots(std::size_t boots);
+
+// Prints "booting the game and the library to the main loop (8 boots)": the line before the boots that make a set
+// whose stub replaces the main loop, with their count. Returns the progress of the boots.
+[[nodiscard]] rip::BootProgress ReportMainLoopBoots(std::size_t boots);
+
+// Prints "checking the library (8 boots)", or "checking the library of <program> (8 boots)" when `program` isn't empty:
+// the line before the boots that check a library against the full image, with their count. Returns the progress of
+// the boots.
+[[nodiscard]] rip::BootProgress ReportLibraryBoots(std::size_t boots, std::string_view program = {});
 
 // Prints the error of each of `jobs` that has one, after the job's label. A job has a `label` and an optional `error`.
 // Returns the number of jobs with an error.

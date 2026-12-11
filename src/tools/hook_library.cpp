@@ -17,15 +17,16 @@ namespace
 
 namespace ntr = ntdlib::ntr;
 
-// Boots `image` on each of `backups` to `hook`.
+// Boots `image` on each of `backups` to `hook`. Counts each boot in `progress`.
 std::vector<rip::HookBoot> BootImage(const std::vector<uint8_t>& image, uint32_t hook,
-                                     const std::vector<ntr::BackupMemory>& backups)
+                                     const std::vector<ntr::BackupMemory>& backups, rip::BootProgress& progress)
 {
     const ntr::Rom rom = ntr::Rom::Parse(image);
     std::vector<rip::HookBoot> hooks;
     for (const ntr::BackupMemory& backup : backups)
     {
         hooks.push_back(rip::RunOnBoot(backup, [&] { return rip::BootTo(rom, hook, backup); }));
+        progress.Booted();
     }
 
     return hooks;
@@ -40,25 +41,31 @@ std::optional<HookLibrary> MakeHookLibrary(const ntr::Rom& rom, uint32_t hook, c
     // The game's state at the hook on each boot (rip/boots.h), on the whole image.
     const std::vector<ntr::BackupMemory> backups = rip::BootBackups(rom.Header().game_code);
     std::vector<rip::HookBoot> hooks;
-    for (const ntr::BackupMemory& backup : backups)
     {
-        const auto boot = [&]
+        rip::BootProgress progress = ReportGameBoots(backups.size());
+        for (const ntr::BackupMemory& backup : backups)
         {
-            return rip::BootTo(rom, hook, backup);
-        };
-        if (!rip::LetsStubRun(hooks.emplace_back(rip::RunOnBoot(backup, boot))))
-        {
-            error = "its boot doesn't reach the hook in a thread with interrupts on" + rip::OnBoot(backup);
-            return std::nullopt;
+            const auto boot = [&]
+            {
+                return rip::BootTo(rom, hook, backup);
+            };
+            const rip::HookBoot& game_boot = hooks.emplace_back(rip::RunOnBoot(backup, boot));
+            progress.Booted();
+            if (!rip::LetsStubRun(game_boot))
+            {
+                error = "its boot doesn't reach the hook in a thread with interrupts on" + rip::OnBoot(backup);
+                return std::nullopt;
+            }
         }
     }
 
     const rip::HookBoot& game = hooks.front();
     const rip::HookBoot merged = rip::MergedBoot(hooks);
 
-    // The full image's boots must let the stub run.
+    // The full image's boots must let the stub run. The library's boots follow.
+    rip::BootProgress progress = ReportLibraryBoots(2 * backups.size());
     const std::vector<rip::HookBoot> full_hooks =
-        BootImage(image_of(rip::WholeFiles(rom, rip::EveryFile(rom))), hook, backups);
+        BootImage(image_of(rip::WholeFiles(rom, rip::EveryFile(rom))), hook, backups, progress);
     for (std::size_t i = 0; i < backups.size(); i++)
     {
         if (!rip::LetsStubRun(full_hooks[i]))
@@ -96,7 +103,7 @@ std::optional<HookLibrary> MakeHookLibrary(const ntr::Rom& rom, uint32_t hook, c
 
     // On each boot, the library's boot must match the full image's, the clock included (rip::DifferentBoot). Such a
     // library has no cut archive: it differs from the full image only in the files that it leaves out.
-    const std::vector<rip::HookBoot> set_hooks = BootImage(library.image, hook, backups);
+    const std::vector<rip::HookBoot> set_hooks = BootImage(library.image, hook, backups, progress);
     if (const std::optional<std::size_t> unlike = rip::DifferentBoot(full_hooks, set_hooks))
     {
         error = "the library's boot differs at the hook from the boot with every file in the set's image" +

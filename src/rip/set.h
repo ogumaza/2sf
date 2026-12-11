@@ -25,6 +25,7 @@
 #include "ntdlib/ntr/machine.h"
 #include "ntdlib/ntr/rom.h"
 
+#include "rip/boots.h"
 #include "rip/profile.h"
 #include "twosf/twosf_file.h"
 
@@ -76,9 +77,9 @@ struct MainLoopSet
 // library keeps the files that any of its boots (rip/boots.h) reads before the main loop. On each boot, the library's
 // boot must then match that boot exactly (rip::DifferentBoot). The two images differ only in the files that the library
 // leaves out. Returns nothing, with `error` set, when an image can't be made, a boot of the full image doesn't reach
-// the main loop within 10 seconds, or a boot of the library differs.
+// the main loop within 10 seconds, or a boot of the library differs. Counts each boot in `progress` if it isn't null.
 std::optional<MainLoopSet> MakeMainLoopSet(const ntdlib::ntr::Rom& rom, const MainLoopGame& game, const Stub& stub,
-                                           std::string& error);
+                                           std::string& error, BootProgress* progress = nullptr);
 
 // `title` as a name for a file (seqlib::SafeFileName). The characters that file systems refuse and the bytes of invalid
 // UTF-8 become '_'. A Windows device name before the first dot gets a '_' after it: CON becomes CON_. The dots and

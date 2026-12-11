@@ -244,7 +244,9 @@ int WriteSet(const std::string& input, const ntdlib::ntr::Rom& rom, const std::v
         return 1;
     }
 
-    // The libraries of the game and of its programs that minis name, then the minis and the playlist.
+    // The libraries of the game and of its programs that minis name, then the minis and the playlist. The compression
+    // of a large library takes seconds.
+    std::fprintf(stderr, "writing the set\n");
     const std::string base = rip::LibraryBase(rom.Header().game_code);
     xsflib::rip::FileNames& out_names = xsflib::cli::NamesIn(names, out_dir, ".2sflib", ".mini2sf");
     std::vector<MiniSpec> minis;

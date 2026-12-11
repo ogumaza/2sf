@@ -13,8 +13,11 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <exception>
 #include <iterator>
 #include <map>
@@ -31,6 +34,7 @@
 #include "ntdlib/ntr/machine.h"
 #include "ntdlib/ntr/rom.h"
 #include "ntdlib/ntr/sound.h"
+#include "xsflib/cli/progress_ticker.h"
 
 #include "rip/arm_code.h"
 
@@ -81,6 +85,30 @@ auto RunOnBoot(const ntdlib::ntr::BackupMemory& backup, Run run)
         throw std::runtime_error(e.what() + OnBoot(backup));
     }
 }
+
+// The lines by time of a stage that boots a game several times: "  booted 3 of 8" whenever no line has come for
+// `interval` (xsflib::cli::ProgressTicker). The stage counts each boot that ends with Booted. The lines stop when the
+// progress is destroyed.
+class BootProgress
+{
+public:
+    explicit BootProgress(std::size_t boots, std::FILE* stream = stderr,
+                          std::chrono::steady_clock::duration interval = xsflib::cli::kProgressInterval);
+
+    BootProgress(const BootProgress&) = delete;
+    BootProgress& operator=(const BootProgress&) = delete;
+
+    // Counts a boot that ended.
+    void Booted();
+
+private:
+    // "  booted 3 of 8": the boots that ended, of all.
+    std::string Line() const;
+
+    std::size_t boots_;
+    std::atomic<std::size_t> booted_{0};
+    xsflib::cli::ProgressTicker ticker_; // after the counts, which its thread reads
+};
 
 // The IDs of every file of `rom`.
 std::set<uint32_t> EveryFile(const ntdlib::ntr::Rom& rom);

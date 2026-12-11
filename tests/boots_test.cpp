@@ -7,8 +7,10 @@
 #include "rip/boots.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <exception>
 #include <map>
 #include <new>
@@ -17,6 +19,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "ntdlib/ntr/code.h"
@@ -25,6 +28,7 @@
 #include "ntdlib/ntr/sound.h"
 #include "xsflib/bytes.h"
 #include "xsflib/testing/check.h"
+#include "xsflib/testing/lines_of.h"
 
 #include "hand_built_set.h"
 
@@ -361,6 +365,40 @@ void TestPatchedImage()
     Check(file(patched) == file(rom), "the patched image keeps every file whole");
 }
 
+// The lines of a stage's boots that end after 500 ms each, with lines by time every `interval`.
+std::vector<std::string> BootProgressLines(std::chrono::steady_clock::duration interval)
+{
+    const auto boot = [interval](std::FILE* file)
+    {
+        twosf::rip::BootProgress progress(2, file, interval);
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        progress.Booted();
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        progress.Booted();
+    };
+
+    return xsflib::testing::LinesOf(boot);
+}
+
+// While a stage boots, a line with the boots that ended comes whenever no line has come for the interval. An interval
+// of zero gives none.
+void TestBootProgress()
+{
+    const std::vector<std::string> lines = BootProgressLines(std::chrono::milliseconds(100));
+    const std::vector<std::string> none = BootProgressLines(std::chrono::steady_clock::duration::zero());
+
+    Check(std::ranges::find(lines, "  booted 0 of 2") != lines.end() &&
+              std::ranges::find(lines, "  booted 1 of 2") != lines.end() && std::ranges::is_sorted(lines),
+          "lines by time give the boots that ended, in order");
+    for (const std::string& line : lines)
+    {
+        Check(line == "  booted 0 of 2" || line == "  booted 1 of 2" || line == "  booted 2 of 2",
+              "a line by time gives the boots that ended, of all: " + line);
+    }
+
+    Check(none.empty(), "an interval of zero gives no line");
+}
+
 } // namespace
 
 int main()
@@ -377,6 +415,7 @@ int main()
     TestMergedBoot();
     TestLibraryFiles();
     TestPatchedImage();
+    TestBootProgress();
 
     return xsflib::testing::Summary("boots");
 }

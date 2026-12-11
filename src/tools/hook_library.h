@@ -38,10 +38,11 @@ struct HookLibrary
 // (rip::BootBackups) or of the full image (the set's image with every file) reads before the hook, and `song_files`.
 // Each boot of the game and of the full image must reach the hook where a stub can run (rip::LetsStubRun). Each boot of
 // the library must match the full image's, the clock included (rip::DifferentBoot). A mini's sound must start within
-// `start_limit_seconds` of the hook on each boot. Prints the hook's time, the library's size and the files that only a
-// boot with a backup memory or the full image reads. Returns nothing, with `error` set, when a check fails. Each file
-// of `partial`, such as a pack of songs, stays at its size with the ranges that `partial` gives and the ranges that the
-// boots read, and zeros elsewhere (rip::KeptFiles).
+// `start_limit_seconds` of the hook on each boot. Prints a line before the game's boots and one before the boots of the
+// check, then the hook's time, the library's size and the files that only a boot with a backup memory or the full image
+// reads. Returns nothing, with `error` set, when a check fails. Each file of `partial`, such as a pack of songs, stays
+// at its size with the ranges that `partial` gives and the ranges that the boots read, and zeros elsewhere
+// (rip::KeptFiles).
 std::optional<HookLibrary> MakeHookLibrary(const ntdlib::ntr::Rom& rom, uint32_t hook,
                                            const std::set<uint32_t>& song_files, const ImageOf& image_of,
                                            double start_limit_seconds, std::string& error,

@@ -43,4 +43,27 @@ void ReportFixedBugs(std::span<const xsflib::KnownBug> fixed, const xsflib::Know
     }
 }
 
+rip::BootProgress ReportGameBoots(std::size_t boots)
+{
+    std::fprintf(stderr, "booting the game to the hook (%s)\n", CountOf(boots, "boot", "boots").c_str());
+
+    return rip::BootProgress(boots);
+}
+
+rip::BootProgress ReportMainLoopBoots(std::size_t boots)
+{
+    std::fprintf(stderr, "booting the game and the library to the main loop (%s)\n",
+                 CountOf(boots, "boot", "boots").c_str());
+
+    return rip::BootProgress(boots);
+}
+
+rip::BootProgress ReportLibraryBoots(std::size_t boots, std::string_view program)
+{
+    const std::string of = program.empty() ? "" : " of " + std::string(program);
+    std::fprintf(stderr, "checking the library%s (%s)\n", of.c_str(), CountOf(boots, "boot", "boots").c_str());
+
+    return rip::BootProgress(boots);
+}
+
 } // namespace twosf::tools

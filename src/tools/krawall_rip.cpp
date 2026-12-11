@@ -223,9 +223,13 @@ int RipKrawall(const std::string& input, const ntr::Rom& rom, const xsflib::cli:
         return Refuse(input, "no music file to rip");
     }
 
-    // The library plays the first music file.
+    // The library plays the first music file. The game and the library boot on each backup memory.
     const rip::KrawallStub stub = rip::BuildKrawallStub(*profile, files.front().file_name);
-    const std::optional<rip::MainLoopSet> library = rip::MakeMainLoopSet(rom, profile->game, stub.stub, error);
+    std::optional<rip::MainLoopSet> library;
+    {
+        rip::BootProgress progress = ReportMainLoopBoots(2 * rip::BootBackups(rom.Header().game_code).size());
+        library = rip::MakeMainLoopSet(rom, profile->game, stub.stub, error, &progress);
+    }
     if (!library)
     {
         return Refuse(input, error);
