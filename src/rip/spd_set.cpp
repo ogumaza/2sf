@@ -14,6 +14,7 @@
 #include "ntdlib/ntr/compact_image.h"
 #include "ntdlib/ntr/machine.h"
 #include "ntdlib/ntr/sound.h"
+#include "xsflib/byte_ranges.h"
 #include "xsflib/bytes.h"
 #include "xsflib/text.h"
 
@@ -195,7 +196,7 @@ SpdMiniRun RunSpdMini(std::span<const uint8_t> image, const SpdCode& code, uint6
     const std::vector<std::pair<uint32_t, uint32_t>> kept = KeptRanges(rom);
     machine->on_card_read = [&](uint32_t address, uint32_t bytes)
     {
-        if (machine->Clock() >= hook_clock && !Reaches(kept, address, bytes))
+        if (machine->Clock() >= hook_clock && !xsflib::Reaches(kept, address, bytes))
         {
             fail(ReadOutsideSetError(address));
         }

@@ -21,6 +21,7 @@
 #include "ntdlib/ntr/sound_routines.h"
 #include "ntdlib/rockstar/streams.h"
 #include "ntdlib/rockstar/wad.h"
+#include "xsflib/byte_ranges.h"
 #include "xsflib/rip/length.h"
 
 #include "rip/boots.h"
@@ -160,7 +161,7 @@ void RunMinis(const rip::WadStreamProfile& profile, const rip::WadSet& set, std:
         // The reads of the mini's stream count as kept. The set holds zeros in place of the other streams.
         std::map<uint32_t, rip::FileRanges> kept_ranges = partial;
         const ntr::RomFile& wad = set_rom.Files().at(wad_id);
-        rip::AddRange(kept_ranges[wad_id], segment.file_start - wad.start, segment.file_end - wad.start);
+        xsflib::AddRange(kept_ranges[wad_id], segment.file_start - wad.start, segment.file_end - wad.start);
         const std::vector<std::pair<uint32_t, uint32_t>> kept = rip::KeptRanges(set_rom, kept_ranges);
 
         rip::StreamMiniResult result = rip::RunStreamMiniOnBoots(std::move(image), boots, target, kept, job.label);

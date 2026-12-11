@@ -6,6 +6,7 @@
 #include <cstdio>
 
 #include "ntdlib/ntr/machine.h"
+#include "xsflib/byte_ranges.h"
 
 #include "tools/messages.h"
 
@@ -90,10 +91,7 @@ std::optional<HookLibrary> MakeHookLibrary(const ntr::Rom& rom, uint32_t hook, c
         {
             if (const auto reads = boot->reads.find(id); reads != boot->reads.end())
             {
-                for (const auto& [first, end] : reads->second)
-                {
-                    rip::AddRange(ranges, first, end);
-                }
+                xsflib::AddRanges(ranges, reads->second);
             }
         }
     }

@@ -24,6 +24,7 @@
 #include "ntdlib/ntr/main_memory.h"
 #include "ntdlib/ntr/sound.h"
 #include "xsflib/ascii.h"
+#include "xsflib/byte_ranges.h"
 #include "xsflib/bytes.h"
 #include "xsflib/text.h"
 #include <zlib.h>
@@ -2816,7 +2817,7 @@ DseMiniRun RunDseMini(std::span<const uint8_t> image, const DseCode& code, uint6
             return;
         }
 
-        if (!Reaches(kept, address, bytes))
+        if (!xsflib::Reaches(kept, address, bytes))
         {
             fail(ReadOutsideSetError(address));
         }
@@ -2829,8 +2830,7 @@ DseMiniRun RunDseMini(std::span<const uint8_t> image, const DseCode& code, uint6
         for (const uint32_t id : rom.FilesIn(address, address + bytes))
         {
             const ntr::RomFile& file = rom.Files()[id];
-            AddRange(run.reads[id], std::max(address, file.start) - file.start,
-                     std::min(address + bytes, file.end) - file.start);
+            xsflib::AddFileRead(run.reads[id], address, bytes, file.start, file.end - file.start);
         }
     };
 

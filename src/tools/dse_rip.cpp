@@ -33,6 +33,7 @@
 #include "ntdlib/dse/ticks.h"
 #include "ntdlib/ntr/code.h"
 #include "ntdlib/ntr/machine.h"
+#include "xsflib/byte_ranges.h"
 #include "xsflib/bytes.h"
 #include "xsflib/cli/length_analysis.h"
 #include "xsflib/cli/parallel.h"
@@ -920,11 +921,7 @@ void AddReachedEntries(const ntr::RomFile& file, const rip::FileRanges& entries,
     rip::FileRanges widened = ranges;
     for (const auto& [first, end] : entries)
     {
-        const auto reaches = [first, end](const std::pair<uint32_t, uint32_t>& range)
-        {
-            return range.first < end && first < range.second;
-        };
-        if (first < end && std::ranges::any_of(ranges, reaches))
+        if (first < end && xsflib::Reaches(ranges, first, end - first))
         {
             rip::AddCardPages(widened, file, first, end);
         }

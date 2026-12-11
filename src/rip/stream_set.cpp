@@ -32,6 +32,7 @@
 #include "ntdlib/sdat/decode.h"
 #include "ntdlib/sdat/files.h"
 #include "ntdlib/wave/adpcm.h"
+#include "xsflib/byte_ranges.h"
 #include "xsflib/bytes.h"
 #include "xsflib/rip/length.h"
 #include "xsflib/text.h"
@@ -1564,7 +1565,7 @@ CardReadCheck KeptReadsCheck(std::vector<std::pair<uint32_t, uint32_t>> kept, ui
     {
         machine.on_card_read = [&machine, kept, hook_clock, fail](uint32_t address, uint32_t bytes)
         {
-            if (machine.Clock() >= hook_clock && !Reaches(kept, address, bytes))
+            if (machine.Clock() >= hook_clock && !xsflib::Reaches(kept, address, bytes))
             {
                 fail(ReadOutsideSetError(address));
             }

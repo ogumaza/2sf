@@ -260,26 +260,6 @@ void TestDifferentBoot()
     Check(twosf::rip::DifferentBoot(reference, more) == std::optional<std::size_t>(2), "a file more on one boot");
 }
 
-// Ranges merge with the ranges that they overlap or touch, and stay in order.
-void TestRanges()
-{
-    twosf::rip::FileRanges ranges;
-    twosf::rip::AddRange(ranges, 0x400, 0x600);
-    twosf::rip::AddRange(ranges, 0x100, 0x200);
-    twosf::rip::AddRange(ranges, 0x800, 0x900);
-    twosf::rip::AddRange(ranges, 0x300, 0x300);
-    Check(ranges == twosf::rip::FileRanges{{0x100, 0x200}, {0x400, 0x600}, {0x800, 0x900}},
-          "apart ranges in order, with no empty range");
-
-    twosf::rip::AddRange(ranges, 0x200, 0x280);
-    Check(ranges == twosf::rip::FileRanges{{0x100, 0x280}, {0x400, 0x600}, {0x800, 0x900}},
-          "a range that touches the end of another");
-    twosf::rip::AddRange(ranges, 0x500, 0x800);
-    Check(ranges == twosf::rip::FileRanges{{0x100, 0x280}, {0x400, 0x900}}, "a range that joins two");
-    twosf::rip::AddRange(ranges, 0, 0x1000);
-    Check(ranges == twosf::rip::FileRanges{{0, 0x1000}}, "a range over all");
-}
-
 // The card pages that a file's bytes reach are the image's pages, cut to the file. The file starts 0x80 bytes into the
 // image's page 2 and ends 0x40 bytes into page 7.
 void TestCardPages()
@@ -410,7 +390,6 @@ int main()
     TestBootsError();
     TestDifferentBootAgainstFullImage();
     TestDifferentBoot();
-    TestRanges();
     TestCardPages();
     TestMergedBoot();
     TestLibraryFiles();

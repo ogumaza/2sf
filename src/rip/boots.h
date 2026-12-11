@@ -34,6 +34,7 @@
 #include "ntdlib/ntr/machine.h"
 #include "ntdlib/ntr/rom.h"
 #include "ntdlib/ntr/sound.h"
+#include "xsflib/byte_ranges.h"
 #include "xsflib/cli/progress_ticker.h"
 
 #include "rip/arm_code.h"
@@ -165,11 +166,8 @@ std::optional<std::size_t> DifferentBoot(const std::vector<Boot>& reference, con
     return std::nullopt;
 }
 
-// Byte ranges [first, end) of a file, in order, apart and not empty.
-using FileRanges = std::vector<std::pair<uint32_t, uint32_t>>;
-
-// Adds [first, end) to `ranges`, merged with the ranges that it touches.
-void AddRange(FileRanges& ranges, uint32_t first, uint32_t end);
+// Byte ranges [first, end) of a file, in order, apart and not empty (xsflib::AddRange keeps them so).
+using FileRanges = xsflib::ByteRanges;
 
 // The size of a card page: the card reads 512 bytes at a time, and the SDK reads the card through a cache of one page.
 inline constexpr uint32_t kCardPage = 0x200;
@@ -220,9 +218,6 @@ std::array<std::pair<uint32_t, uint32_t>, 2> FileTableRanges(const ntdlib::ntr::
 // else after the hook.
 std::vector<std::pair<uint32_t, uint32_t>> KeptRanges(const ntdlib::ntr::Rom& rom,
                                                       const std::map<uint32_t, FileRanges>& partial = {});
-
-// Whether a card read of `bytes` bytes at `address` reaches one of `ranges`.
-bool Reaches(std::span<const std::pair<uint32_t, uint32_t>> ranges, uint32_t address, uint32_t bytes);
 
 // The error of a mini's run whose card read at `address`, after the hook, reaches no range that the set keeps.
 std::string ReadOutsideSetError(uint32_t address);

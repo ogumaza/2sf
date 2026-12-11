@@ -35,6 +35,7 @@
 #include "ntdlib/ntr/sound.h"
 #include "ntdlib/ntr/sound_routines.h"
 #include "ntdlib/sdat/layout.h"
+#include "xsflib/byte_ranges.h"
 #include "xsflib/bytes.h"
 #include "xsflib/text.h"
 
@@ -1469,13 +1470,10 @@ std::set<uint32_t> ArchiveFilesRead(const HookState& hook, uint32_t start, const
     std::set<uint32_t> read;
     for (uint32_t id = 0; id < archive.files.size(); id++)
     {
-        const uint64_t file_start = uint64_t{start} + archive.files[id].offset;
-        const uint64_t file_end = file_start + archive.files[id].size;
-        const auto overlaps = [&](const std::pair<uint32_t, uint32_t>& range)
-        {
-            return range.first < file_end && file_start < range.second;
-        };
-        if (archive.files[id].size > 0 && std::ranges::any_of(hook.reads, overlaps))
+        // The SDAT reader keeps each file inside the archive. The archive is a file of the image, and the sum stays in
+        // 32 bits.
+        const sdat::FileEntry& file = archive.files[id];
+        if (file.size > 0 && xsflib::Reaches(hook.reads, start + file.offset, file.size))
         {
             read.insert(id);
         }
@@ -2601,11 +2599,7 @@ void GuardCardReads(ntr::Machine& machine, const ntr::Rom& rom, uint32_t archive
     machine.on_card_read = [&machine, kept = KeptRanges(rom, archive_file, archive, left_out), hook_clock,
                             report = std::move(fail)](uint32_t address, uint32_t bytes)
     {
-        const auto reaches = [&](const std::pair<uint32_t, uint32_t>& range)
-        {
-            return range.first < uint64_t{address} + bytes && address < range.second;
-        };
-        if (machine.Clock() >= hook_clock && !std::ranges::any_of(kept, reaches))
+        if (machine.Clock() >= hook_clock && !xsflib::Reaches(kept, address, bytes))
         {
             report(ReadOutsideSetError(address));
         }

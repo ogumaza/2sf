@@ -2,7 +2,6 @@
 
 #include "rip/boots.h"
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <memory>
@@ -53,8 +52,7 @@ HookBoot BootTo(const ntr::Rom& rom, uint32_t hook, const ntr::BackupMemory& bac
         {
             state.files.insert(id);
             const ntr::RomFile& file = rom.Files()[id];
-            AddRange(state.reads[id], std::max(address, file.start) - file.start,
-                     std::min(address + bytes, file.end) - file.start);
+            xsflib::AddFileRead(state.reads[id], address, bytes, file.start, file.end - file.start);
         }
     };
     machine->Arm9().SetStopAddress(hook);
@@ -67,35 +65,9 @@ HookBoot BootTo(const ntr::Rom& rom, uint32_t hook, const ntr::BackupMemory& bac
     return state;
 }
 
-void AddRange(FileRanges& ranges, uint32_t first, uint32_t end)
-{
-    if (first >= end)
-    {
-        return;
-    }
-
-    // The ranges that end before `first` stay, and so do the ranges that start after `end`. The rest merge.
-    const auto before = [first](const std::pair<uint32_t, uint32_t>& range)
-    {
-        return range.second < first;
-    };
-    const auto low = std::ranges::find_if_not(ranges, before);
-    auto high = low;
-    while (high != ranges.end() && high->first <= end)
-    {
-        first = std::min(first, high->first);
-        end = std::max(end, high->second);
-        ++high;
-    }
-    const auto at = ranges.erase(low, high);
-    ranges.insert(at, {first, end});
-}
-
 void AddCardPages(FileRanges& ranges, const ntr::RomFile& file, uint32_t first, uint32_t end)
 {
-    const uint32_t low = (file.start + first) / kCardPage * kCardPage;
-    const uint32_t high = (file.start + end + kCardPage - 1) / kCardPage * kCardPage;
-    AddRange(ranges, std::max(low, file.start) - file.start, std::min(high, file.end) - file.start);
+    xsflib::AddBlocks(ranges, first, end, {.block = kCardPage, .origin = file.start, .size = file.end - file.start});
 }
 
 std::map<uint32_t, std::vector<uint8_t>> KeptFiles(const ntr::Rom& rom, const std::set<uint32_t>& whole,
@@ -104,17 +76,7 @@ std::map<uint32_t, std::vector<uint8_t>> KeptFiles(const ntr::Rom& rom, const st
     std::map<uint32_t, std::vector<uint8_t>> files = WholeFiles(rom, whole);
     for (const auto& [id, ranges] : partial)
     {
-        const std::span<const uint8_t> data = rom.FileData(id);
-        std::vector<uint8_t>& bytes = files[id];
-        bytes.assign(data.size(), 0);
-        for (const auto& [first, end] : ranges)
-        {
-            const auto last = static_cast<uint32_t>(std::min<std::size_t>(end, data.size()));
-            if (first < last)
-            {
-                std::copy(data.begin() + first, data.begin() + last, bytes.begin() + first);
-            }
-        }
+        files[id] = xsflib::KeptBytes(rom.FileData(id), ranges);
     }
 
     return files;
@@ -133,10 +95,7 @@ HookBoot MergedBoot(std::span<const HookBoot> boots)
         merged.files.insert(boot.files.begin(), boot.files.end());
         for (const auto& [id, ranges] : boot.reads)
         {
-            for (const auto& [first, end] : ranges)
-            {
-                AddRange(merged.reads[id], first, end);
-            }
+            xsflib::AddRanges(merged.reads[id], ranges);
         }
     }
 
@@ -186,12 +145,6 @@ std::vector<std::pair<uint32_t, uint32_t>> KeptRanges(const ntr::Rom& rom,
     }
 
     return kept;
-}
-
-bool Reaches(std::span<const std::pair<uint32_t, uint32_t>> ranges, uint32_t address, uint32_t bytes)
-{
-    return std::ranges::any_of(ranges, [&](const std::pair<uint32_t, uint32_t>& range)
-                               { return range.first < uint64_t{address} + bytes && address < range.second; });
 }
 
 std::string ReadOutsideSetError(uint32_t address)
