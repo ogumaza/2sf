@@ -22,6 +22,7 @@
 #include "ntdlib/rockstar/streams.h"
 #include "ntdlib/rockstar/wad.h"
 #include "xsflib/byte_ranges.h"
+#include "xsflib/cli/streams.h"
 #include "xsflib/rip/length.h"
 
 #include "rip/boots.h"
@@ -218,7 +219,7 @@ int RipWadStreams(const std::string& input, const ntr::Rom& game, const xsflib::
         return Refuse(input, "2sfrip can't read the streams: " + std::string(e.what()));
     }
 
-    std::fprintf(stderr, "%s: %s, ROM.WAD streams, %zu streams, %zu stations\n", input.c_str(),
+    std::fprintf(xsflib::cli::Progress(), "%s: %s, ROM.WAD streams, %zu streams, %zu stations\n", input.c_str(),
                  rip::LibraryBase(profile->game_code).c_str(), records.size(), stations.size());
 
     // The library keeps ROM.WAD at its size with the ranges that the boots read: the stream file is zeros.
@@ -267,8 +268,7 @@ int RipWadStreams(const std::string& input, const ntr::Rom& game, const xsflib::
     const auto music_failed = [](const Job& job) { return job.error && !job.effect; };
     if (const auto count = std::ranges::count_if(jobs, music_failed); count > 0)
     {
-        return RefuseGame(input, std::to_string(count) + " of " + std::to_string(jobs.size()) +
-                                     " minis don't play their stream on the DS");
+        return RefuseGame(input, FailedMinis(static_cast<std::size_t>(count), jobs.size(), "play", "stream"));
     }
 
     // An effect that the checks can't confirm stays out of the set.

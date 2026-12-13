@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "xsflib/cli/streams.h"
 #include "xsflib/player/playback.h"
 #include "xsflib/rip/length.h"
 #include "xsflib/silence_level.h"
@@ -205,7 +206,7 @@ void PrintRenderReport(const std::string& label, const RenderReport& report)
 
     for (const std::string& note : report.notes)
     {
-        std::fprintf(stderr, "%s: %s\n", label.c_str(), note.c_str());
+        std::fprintf(xsflib::cli::Progress(), "%s: %s\n", label.c_str(), note.c_str());
     }
 }
 

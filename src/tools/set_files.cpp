@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "xsflib/cli/streams.h"
 #include "xsflib/files.h"
 #include "xsflib/rip/file_names.h"
 #include "xsflib/rip/length_tags.h"
@@ -160,7 +161,7 @@ std::optional<std::string> WriteBesideSet(const std::string& title, const std::s
         return std::nullopt;
     }
 
-    std::fprintf(stderr, "%s\n", name.c_str());
+    std::fprintf(xsflib::cli::Progress(), "%s\n", name.c_str());
 
     return name;
 }
@@ -246,7 +247,7 @@ int WriteSet(const std::string& input, const ntdlib::ntr::Rom& rom, const std::v
 
     // The libraries of the game and of its programs that minis name, then the minis and the playlist. The compression
     // of a large library takes seconds.
-    std::fprintf(stderr, "writing the set\n");
+    std::fprintf(xsflib::cli::Progress(), "writing the set\n");
     const std::string base = rip::LibraryBase(rom.Header().game_code);
     xsflib::rip::FileNames& out_names = xsflib::cli::NamesIn(names, out_dir, ".2sflib", ".mini2sf");
     std::vector<MiniSpec> minis;

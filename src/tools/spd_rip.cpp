@@ -21,7 +21,9 @@
 #include "ntdlib/spd/player.h"
 #include "ntdlib/spd/profile.h"
 #include "ntdlib/spd/song.h"
+#include "xsflib/cli/streams.h"
 #include "xsflib/rip/length.h"
+#include "xsflib/text.h"
 
 #include "rip/boots.h"
 #include "rip/mini_render.h"
@@ -298,8 +300,8 @@ int RipSpd(const std::string& input, const ntr::Rom& rom, const xsflib::cli::Rip
         return Refuse(input, "2sfrip can't read the sound data: " + std::string(e.what()));
     }
 
-    std::fprintf(stderr, "%s: Nintendo SPD's driver, %zu blocks, %zu sounds\n", input.c_str(), data.blocks.size(),
-                 data.info.songs.size());
+    std::fprintf(xsflib::cli::Progress(), "%s: Nintendo SPD's driver, %zu blocks, %zu sounds\n", input.c_str(),
+                 data.blocks.size(), data.info.songs.size());
     const spd::Profile profile = spd::ProfileOf(rom.Header().game_code);
     if (o.list)
     {
@@ -316,7 +318,7 @@ int RipSpd(const std::string& input, const ntr::Rom& rom, const xsflib::cli::Rip
     std::vector<Job> jobs = SoundJobs(data, profile, o, notes);
     for (const std::string& note : notes)
     {
-        std::fprintf(stderr, "%s, no mini\n", note.c_str());
+        std::fprintf(xsflib::cli::Progress(), "%s, no mini\n", note.c_str());
     }
     if (jobs.empty())
     {
@@ -340,8 +342,7 @@ int RipSpd(const std::string& input, const ntr::Rom& rom, const xsflib::cli::Rip
     const std::size_t failed = RunMinis(*code, set, library->boots, data, o.jobs, jobs);
     if (failed > 0)
     {
-        return RefuseGame(input, std::to_string(failed) + " of " + std::to_string(jobs.size()) +
-                                     " minis don't play their sound on the DS");
+        return RefuseGame(input, FailedMinis(failed, jobs.size(), "play", "sound"));
     }
 
     // A sound that the model never hears gets no mini.
@@ -349,7 +350,10 @@ int RipSpd(const std::string& input, const ntr::Rom& rom, const xsflib::cli::Rip
     std::erase_if(jobs, [](const Job& job) { return job.timing && job.timing->silent; });
     if (jobs.size() < before)
     {
-        std::fprintf(stderr, "%zu sounds make no sound and are left out\n", before - jobs.size());
+        const std::size_t silent = before - jobs.size();
+        std::fprintf(xsflib::cli::Progress(), "%s no sound and %s left out\n",
+                     xsflib::Counted(silent, "sound makes", "sounds make").c_str(),
+                     xsflib::Plural(silent, "is", "are").c_str());
     }
 
     if (jobs.empty())

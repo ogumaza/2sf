@@ -93,8 +93,8 @@ auto RunOnBoot(const ntdlib::ntr::BackupMemory& backup, Run run)
 class BootProgress
 {
 public:
-    explicit BootProgress(std::size_t boots, std::FILE* stream = stderr,
-                          std::chrono::steady_clock::duration interval = xsflib::cli::kProgressInterval);
+    BootProgress(std::size_t boots, std::FILE* stream,
+                 std::chrono::steady_clock::duration interval = xsflib::cli::kProgressInterval);
 
     BootProgress(const BootProgress&) = delete;
     BootProgress& operator=(const BootProgress&) = delete;

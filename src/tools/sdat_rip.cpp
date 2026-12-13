@@ -30,6 +30,8 @@
 #include "ntdlib/sdat/formats.h"
 #include "xsflib/bytes.h"
 #include "xsflib/cli/length_analysis.h"
+#include "xsflib/cli/streams.h"
+#include "xsflib/text.h"
 
 #include "rip/boots.h"
 #include "rip/game_streams.h"
@@ -553,7 +555,8 @@ LibraryParts LibraryFiles(const ntr::Rom& rom, const rip::SoundArchive& found, c
     rip::SetArchive archive = rip::MakeSetArchive(found.archive, sequences, read.archive_files, reserved);
     if (archive.whole)
     {
-        std::fprintf(stderr, "the library keeps the whole sound archive: its layout isn't the SDK's tools' layout\n");
+        std::fprintf(xsflib::cli::Progress(),
+                     "the library keeps the whole sound archive: its layout isn't the SDK's tools' layout\n");
     }
     parts.files[found.file_id] = std::move(archive.bytes);
     parts.reserved = std::move(archive.reserved);
@@ -582,18 +585,19 @@ void DropSilent(std::vector<Job>& jobs)
     std::erase_if(jobs, [](const Job& job) { return job.timing && job.timing->silent; });
     if (silent > 0)
     {
-        std::fprintf(stderr, "%zu %s no notes and %s left out\n", silent,
+        std::fprintf(xsflib::cli::Progress(), "%zu %s no notes and %s left out\n", silent,
                      silent == 1 ? "sequence plays" : "sequences play", silent == 1 ? "is" : "are");
     }
 
     if (!not_started.empty())
     {
-        std::fprintf(stderr, "%zu %s that the game's code doesn't start %s no notes and %s left out:\n",
-                     not_started.size(), not_started.size() == 1 ? "sequence" : "sequences",
-                     not_started.size() == 1 ? "plays" : "play", not_started.size() == 1 ? "is" : "are");
+        std::fprintf(xsflib::cli::Progress(),
+                     "%zu %s that the game's code doesn't start %s no notes and %s left out:\n", not_started.size(),
+                     not_started.size() == 1 ? "sequence" : "sequences", not_started.size() == 1 ? "plays" : "play",
+                     not_started.size() == 1 ? "is" : "are");
         for (const std::string& line : not_started)
         {
-            std::fprintf(stderr, "  %s\n", line.c_str());
+            std::fprintf(xsflib::cli::Progress(), "  %s\n", line.c_str());
         }
     }
 }
@@ -613,7 +617,8 @@ void ReportShared(const std::vector<Job>& jobs, rip::SoundKind kind, const char*
         return;
     }
 
-    std::fprintf(stderr, "%zu %s %s a record with an earlier one. The mini of the earlier one plays %s:\n", shared,
+    std::fprintf(xsflib::cli::Progress(),
+                 "%zu %s %s a record with an earlier one. The mini of the earlier one plays %s:\n", shared,
                  shared == 1 ? one : many, shared == 1 ? "shares" : "share", shared == 1 ? "it" : "them");
     for (const Job& job : jobs)
     {
@@ -627,7 +632,7 @@ void ReportShared(const std::vector<Job>& jobs, rip::SoundKind kind, const char*
         {
             same += (same.empty() ? "" : ", ") + label;
         }
-        std::fprintf(stderr, "  %s: %s\n", job.label.c_str(), same.c_str());
+        std::fprintf(xsflib::cli::Progress(), "  %s: %s\n", job.label.c_str(), same.c_str());
     }
 }
 
@@ -1385,21 +1390,22 @@ void ReportBootFiles(const Game& game, const Library& library)
     const std::size_t gained_archive_files = game_read.archive_files.size() - first_read.archive_files.size();
     if (gained_files > 0 || gained_archive_files > 0)
     {
-        std::fprintf(stderr,
+        std::fprintf(xsflib::cli::Progress(),
                      "the library keeps %s of the image and %s of the sound archive that the game reads only with a "
                      "backup memory\n",
-                     CountOf(gained_files, "file", "files").c_str(),
-                     CountOf(gained_archive_files, "file", "files").c_str());
+                     xsflib::Counted(gained_files, "file", "files").c_str(),
+                     xsflib::Counted(gained_archive_files, "file", "files").c_str());
     }
 
     const std::size_t set_files = library.read.files.size() - game_read.files.size();
     const std::size_t set_archive_files = library.read.archive_files.size() - game_read.archive_files.size();
     if (set_files > 0 || set_archive_files > 0)
     {
-        std::fprintf(stderr,
+        std::fprintf(xsflib::cli::Progress(),
                      "the library keeps %s of the image and %s of the sound archive that the set's boot reads before "
                      "the hook, and the game's boot doesn't\n",
-                     CountOf(set_files, "file", "files").c_str(), CountOf(set_archive_files, "file", "files").c_str());
+                     xsflib::Counted(set_files, "file", "files").c_str(),
+                     xsflib::Counted(set_archive_files, "file", "files").c_str());
     }
 }
 
@@ -1509,7 +1515,7 @@ std::optional<ProgramParts> RipProgram(const std::string& input, const rip::Prog
         boots.push_back({backups[i], set_hooks[i].clock, set_hooks[i].seconds + kStartLimitSeconds});
     }
 
-    std::fprintf(stderr, "%s: the hook at %.3f s, the library %zu bytes\n", program.name.c_str(),
+    std::fprintf(xsflib::cli::Progress(), "%s: the hook at %.3f s, the library %zu bytes\n", program.name.c_str(),
                  set_hooks.front().seconds, set.image.size());
 
     // Each piece's mini and each of its states' minis, with the piece's archive.
@@ -1611,13 +1617,14 @@ int RipMinis(const std::string& input, const Game& game, std::vector<Job> jobs, 
 
     if (game.hook.heap)
     {
-        std::fprintf(stderr, "the hook at %.3f s, the sound heap at %08X with %u bytes free, the library %zu bytes\n",
+        std::fprintf(xsflib::cli::Progress(),
+                     "the hook at %.3f s, the sound heap at %08X with %u bytes free, the library %zu bytes\n",
                      game.hook.seconds, game.hook.heap->address, game.hook.heap->free, set.image.size());
     }
     else
     {
-        std::fprintf(stderr, "the hook at %.3f s, no sound heap, the library %zu bytes\n", game.hook.seconds,
-                     set.image.size());
+        std::fprintf(xsflib::cli::Progress(), "the hook at %.3f s, no sound heap, the library %zu bytes\n",
+                     game.hook.seconds, set.image.size());
     }
     ReportBootFiles(game, library);
 
@@ -1643,8 +1650,7 @@ int RipMinis(const std::string& input, const Game& game, std::vector<Job> jobs, 
     const std::size_t failed = RunMinis(run, o.jobs, jobs);
     if (failed > 0)
     {
-        return RefuseGame(input, std::to_string(failed) + " of " + std::to_string(jobs.size()) +
-                                     " minis don't play their sound on the DS");
+        return RefuseGame(input, FailedMinis(failed, jobs.size(), "play", "sound"));
     }
 
     DropSilent(jobs);
@@ -1670,7 +1676,8 @@ int RipSounds(const std::string& input, const Game& game, const xsflib::cli::Rip
 {
     const sdat::Archive& archive = game.found.archive;
     const std::set<uint32_t> music = rip::MusicSequences(archive, game.rom.Header().game_code);
-    std::fprintf(stderr, "%s: the SDK's sound archive, %zu sequences\n", input.c_str(), archive.sequences.size());
+    std::fprintf(xsflib::cli::Progress(), "%s: the SDK's sound archive, %s\n", input.c_str(),
+                 xsflib::Counted(archive.sequences.size(), "sequence", "sequences").c_str());
 
     std::size_t archived = 0;
     std::size_t silent_streams = 0;
@@ -1697,18 +1704,26 @@ int RipSounds(const std::string& input, const Game& game, const xsflib::cli::Rip
 
     if (archived > 0)
     {
-        std::fprintf(stderr, "%zu sequences in sequence archives are left out: %s\n", archived,
-                     StartsArchived(game.code) ? "--effects adds them" : "2sfrip doesn't start them yet");
+        // Where 2sfrip can't start them, the line is a notice of what isn't ripped, and -q keeps it.
+        const bool can_start = StartsArchived(game.code);
+        std::fprintf(can_start ? xsflib::cli::Progress() : stderr, "%s in sequence archives %s left out: %s\n",
+                     xsflib::Counted(archived, "sequence", "sequences").c_str(),
+                     xsflib::Plural(archived, "is", "are").c_str(),
+                     can_start ? "--effects adds them" : "2sfrip doesn't start them yet");
     }
 
     if (silent_streams > 0)
     {
-        std::fprintf(stderr, "%zu streams make no sound and are left out\n", silent_streams);
+        std::fprintf(xsflib::cli::Progress(), "%s no sound and %s left out\n",
+                     xsflib::Counted(silent_streams, "stream makes", "streams make").c_str(),
+                     xsflib::Plural(silent_streams, "is", "are").c_str());
     }
 
     if (silent_songs > 0)
     {
-        std::fprintf(stderr, "%zu songs make no sound and are left out\n", silent_songs);
+        std::fprintf(xsflib::cli::Progress(), "%s no sound and %s left out\n",
+                     xsflib::Counted(silent_songs, "song makes", "songs make").c_str(),
+                     xsflib::Plural(silent_songs, "is", "are").c_str());
     }
 
     // The streams: minis, or with --stream-files the game's files beside the set.
@@ -1724,8 +1739,9 @@ int RipSounds(const std::string& input, const Game& game, const xsflib::cli::Rip
     }
     else if (!streams.empty() && !rip::StartsStreams(game.code))
     {
-        std::fprintf(stderr, "warning: %zu streams are left out: %s\n", streams.size(),
-                     game.code.no_stream_start.c_str());
+        std::fprintf(stderr, "warning: %s %s left out: %s\n",
+                     xsflib::Counted(streams.size(), "stream", "streams").c_str(),
+                     xsflib::Plural(streams.size(), "is", "are").c_str(), game.code.no_stream_start.c_str());
         streams.clear();
     }
 
@@ -1858,8 +1874,10 @@ int RipDsImage(const std::string& input, const ntr::Rom& rom, const xsflib::cli:
         const rip::LeadLeftOut& left_out = stream.lead_left_out;
         if (left_out.entries != 0)
         {
-            std::fprintf(stderr, "%s: the list leaves out %u silent entries before the first sound (%.3f s)\n",
-                         stream.label.c_str(), left_out.entries, static_cast<double>(left_out.samples) / left_out.rate);
+            std::fprintf(xsflib::cli::Progress(), "%s: the list leaves out %s before the first sound (%.3f s)\n",
+                         stream.label.c_str(),
+                         xsflib::Counted(left_out.entries, "silent entry", "silent entries").c_str(),
+                         static_cast<double>(left_out.samples) / left_out.rate);
         }
     }
 
@@ -1908,7 +1926,8 @@ int RipSdat(const std::string& input, const ntr::Rom& rom, const xsflib::cli::Ri
     }
 
     // A DSi-enhanced game runs on a DS as a DS game. The set is made from the image with the unit code of a DS image.
-    std::fprintf(stderr, "%s: a DSi-enhanced image. 2sfrip rips the game as a DS runs it.\n", input.c_str());
+    std::fprintf(xsflib::cli::Progress(), "%s: a DSi-enhanced image. 2sfrip rips the game as a DS runs it.\n",
+                 input.c_str());
     const std::vector<uint8_t> image = rip::DsImage(rom);
 
     return RipDsImage(input, ntr::Rom::Parse(image), o, sdat, names);

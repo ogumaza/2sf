@@ -18,6 +18,7 @@
 #include "ntdlib/krawall/ntr.h"
 #include "ntdlib/krawall/walk.h"
 #include "ntdlib/ntr/machine.h"
+#include "xsflib/cli/streams.h"
 #include "xsflib/player/track_length.h"
 #include "xsflib/rip/length.h"
 
@@ -198,7 +199,7 @@ int RipKrawall(const std::string& input, const ntr::Rom& rom, const xsflib::cli:
     }
 
     const std::vector<krawall::NtrMusicFile> files = krawall::FindNtrMusicFiles(rom);
-    std::fprintf(stderr, "%s: %s version %d, Krawall, %zu music files\n", input.c_str(),
+    std::fprintf(xsflib::cli::Progress(), "%s: %s version %d, Krawall, %zu music files\n", input.c_str(),
                  rip::LibraryBase(profile->game.game_code).c_str(), profile->row.version, files.size());
     if (o.list)
     {
@@ -238,8 +239,7 @@ int RipKrawall(const std::string& input, const ntr::Rom& rom, const xsflib::cli:
     const std::size_t failed = RunMinis(rom, *profile, stub, *library, o.jobs, jobs);
     if (failed > 0)
     {
-        return RefuseGame(input, std::to_string(failed) + " of " + std::to_string(jobs.size()) +
-                                     " minis don't start their piece on the DS");
+        return RefuseGame(input, FailedMinis(failed, jobs.size(), "start", "piece"));
     }
 
     std::vector<MiniSpec> minis;

@@ -17,8 +17,10 @@
 // The tool runs on xsflib's play-tool frame (xsflib/cli/play.h). This file holds its names, help and --info summary.
 
 #include <string>
+#include <vector>
 
 #include "xsflib/cli/play.h"
+#include "xsflib/text.h"
 
 #include "twosf/player.h"
 
@@ -28,19 +30,19 @@ namespace
 using Playback = xsflib::player::Playback<twosf::Player>;
 
 // The help's description of what the tool does.
-constexpr char kDescription[] =
-    "Renders each .mini2sf or .2sf file to a WAV file next to it. The game's code runs on a model\n"
-    "of the DS. The length and fade come from the file's tags. Libraries (.2sflib) are skipped\n"
-    "because the .mini2sf files load them.\n"
-    "You can also drop files on the program.\n";
+const std::vector<std::string> kDescription = {
+    "Renders each .mini2sf or .2sf file to a WAV file next to it. The game's code runs on a model of the DS. "
+    "The length and fade come from the file's tags. Libraries (.2sflib) are skipped because the .mini2sf files load "
+    "them.",
+    xsflib::cli::DropParagraph("2sfplay", "2sfplay")};
 
 // What --info prints about a set: its files and its cartridge image.
 std::string DescribeSet(Playback& playback)
 {
     const twosf::LoadedTwosf& set = playback.GetPlayer().GetLoadedSet();
 
-    return std::to_string(set.sources.size()) + " files, a cartridge image of " + std::to_string(set.image.size()) +
-           " bytes";
+    return xsflib::Counted(set.sources.size(), "file", "files") + ", a cartridge image of " +
+           std::to_string(set.image.size()) + " bytes";
 }
 
 } // namespace
@@ -51,8 +53,6 @@ int main(int argc, char** argv)
     tool.name = "2sfplay";
     tool.version = TWOSF_VERSION;
     tool.description = kDescription;
-    tool.output_option = "write FILE instead. Its extension selects WAV or FLAC (one input only)";
-    tool.info_option = "print the tags and the files that each input loads, without rendering";
     tool.library_extension = ".2sflib";
     tool.mini_extension = ".mini2sf";
     tool.a_file = "a 2SF file";

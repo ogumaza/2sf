@@ -305,6 +305,7 @@ code instead, such as `NTR-YLTE.2sflib` for the Diabolical Box.
   into a folder of its own (`-o`): its library has the same name as the library of a set without fixes.
 - `--no-length` leaves out the length and fade tags.
 - `--jobs N` sets how many songs run at once. The default is the number of CPU threads.
+- `-q` or `--quiet` prints only errors, warnings and the notices of what isn't ripped.
 - `--game`, `--artist`, `--year`, `--copyright` and `--by` set those tags. `--by` writes `2sfby`. Without `--game`, the
   game tag is the name of the image file.
 
@@ -339,8 +340,9 @@ cartridge's read commands from the image: the driver reads the song's file and i
 ### Lengths and tags
 
 Each mini has its title, the game, the length and the fade, and the artist, the year and the copyright when the options
-give them. The library has no tags. A song that loops plays two passes of its loop and fades over 7 seconds. A piece
-that ends stops at its last sound, with a fade of 1 second.
+give them. Each mini also gets the tag `2sfrip`, with the name and the version of the ripper that made it, such as
+`2sfrip=2sfrip 0.7.3`. The library has no tags. A song that loops plays two passes of its loop and fades over 7
+seconds. A piece that ends stops at its last sound, with a fade of 1 second.
 
 The length counts from the first sound: the first sample that isn't 0 of what the player renders. Players that skip the
 silence at the start of a track start it there. `2sfrip` takes that sample from a render of each mini by 2sf's player.

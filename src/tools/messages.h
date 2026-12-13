@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-// The messages that 2sfrip's rips of every driver print: a refusal, a count with its noun, the known bugs that a set
-// fixes, the lines of the long stages, and the minis that fail their runs. RunMiniJobs runs the minis and prints those
-// that fail.
+// The messages that 2sfrip's rips of every driver print: a refusal, the reason of a refusal for failed minis, the known
+// bugs that a set fixes, the lines of the long stages, and the minis that fail their runs. RunMiniJobs runs the minis
+// and prints those that fail.
 
 #pragma once
 
@@ -27,9 +27,11 @@ int Refuse(const std::string& input, const std::string& why);
 // Prints the error "error: <input>: 2sfrip can't rip this game: <why>". Returns 1.
 int RefuseGame(const std::string& input, const std::string& why);
 
-// `count` and the noun for it, for a message: `one` for a count of 1 and `many` for any other, such as "1 file" or
-// "3 files".
-std::string CountOf(std::size_t count, std::string_view one, std::string_view many);
+// The reason of a refusal when `failed` of `minis` minis fail their runs: "3 of 30 minis don't play their song on the
+// DS", or "1 of 30 minis doesn't play its song on the DS". `verb` and `object` name the action, such as "play" and
+// "song". `kind` names the minis in the singular, such as "stream mini".
+std::string FailedMinis(std::size_t failed, std::size_t minis, std::string_view verb, std::string_view object,
+                        std::string_view kind = "mini");
 
 // Prints "fixed: <description>" for each of `fixed`, the known bugs that a set fixes. When `bugs` asks for fixes and
 // `fixed` is empty, prints the warning that --fix-driver-bugs changes nothing, with `why`.

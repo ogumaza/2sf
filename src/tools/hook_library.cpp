@@ -7,6 +7,8 @@
 
 #include "ntdlib/ntr/machine.h"
 #include "xsflib/byte_ranges.h"
+#include "xsflib/cli/streams.h"
+#include "xsflib/text.h"
 
 #include "tools/messages.h"
 
@@ -114,11 +116,12 @@ std::optional<HookLibrary> MakeHookLibrary(const ntr::Rom& rom, uint32_t hook, c
         library.boots.push_back({backups[i], set_hooks[i].clock, hooks[i].seconds + start_limit_seconds});
     }
 
-    std::fprintf(stderr, "the hook at %.3f s, the library %zu bytes\n", game.seconds, library.image.size());
+    std::fprintf(xsflib::cli::Progress(), "the hook at %.3f s, the library %zu bytes\n", game.seconds,
+                 library.image.size());
     if (merged.files != game.files)
     {
-        std::fprintf(stderr, "the library keeps %s that the game reads only with a backup memory\n",
-                     CountOf(merged.files.size() - game.files.size(), "file", "files").c_str());
+        std::fprintf(xsflib::cli::Progress(), "the library keeps %s that the game reads only with a backup memory\n",
+                     xsflib::Counted(merged.files.size() - game.files.size(), "file", "files").c_str());
     }
 
     std::size_t set_files = 0; // the files that only the full image's boots read
@@ -129,9 +132,9 @@ std::optional<HookLibrary> MakeHookLibrary(const ntr::Rom& rom, uint32_t hook, c
 
     if (set_files > 0)
     {
-        std::fprintf(stderr,
+        std::fprintf(xsflib::cli::Progress(),
                      "the library keeps %s that the set's boot reads before the hook, and the game's boot doesn't\n",
-                     CountOf(set_files, "file", "files").c_str());
+                     xsflib::Counted(set_files, "file", "files").c_str());
     }
 
     return library;

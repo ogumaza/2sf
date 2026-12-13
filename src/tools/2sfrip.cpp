@@ -27,6 +27,7 @@
 #include "xsflib/binary.h"
 #include "xsflib/cli/length_analysis.h"
 #include "xsflib/cli/rip.h"
+#include "xsflib/cli/streams.h"
 #include "xsflib/files.h"
 #include "xsflib/known_bugs.h"
 #include "xsflib/rip/length.h"
@@ -51,45 +52,33 @@ namespace
 
 namespace universomo = ntdlib::universomo;
 
-constexpr char kUsage[] =
-    "usage: 2sfrip [options] <image> [<image> ...]\n"
-    "\n"
-    "Rips each Nintendo DS cartridge image into a .2sflib, a .mini2sf for each song and a playlist,\n"
-    "!playlist.m3u, in a folder next to it that's named after it with \"_2sf\" added. The library is the\n"
-    "game's image, cut to what the music reads, with a stub that starts the song that the mini names.\n"
-    "The game's sound driver plays it.\n"
-    "\n"
-    "Games: Beat City (USA), the three Pokémon Mystery Dungeon: Explorers games (USA), Super Princess\n"
-    "Peach (USA), M&M's Break 'Em (USA), the radio stations and music streams of Grand Theft Auto:\n"
-    "Chinatown Wars (USA), and games on the SDK's sound archives (SDAT) whose sound\n"
-    "routines 2sfrip finds, such as The Legend of Zelda: Phantom Hourglass (USA), Spirit Tracks (USA,\n"
-    "Europe), Four Swords Anniversary Edition (USA, Europe), Pokémon Mystery Dungeon: Blue Rescue Team\n"
-    "(USA), Pokémon Diamond, Pearl, Platinum, HeartGold, SoulSilver, Black, White, Black 2 and White 2\n"
-    "(USA), Mario Kart DS (USA), and the songs of n-Space's music player in Call of Duty 4: Modern\n"
-    "Warfare (USA) and 007: Blood Stone (USA). 2sfrip runs every mini of a game on the SDK's archives on\n"
-    "its model of the DS, and refuses the game when one fails. Such a set contains the archive's streams\n"
-    "too: each stream file goes in a library of its own. A game that runs only on a DSi runs in the\n"
-    "model's DSi mode, and its set plays only in 2sf's player.\n"
-    "\n"
-    "options:\n"
-    "  -o, --output DIR     put the rips in DIR\n"
-    "  --list               list the songs, then stop\n"
-    "  --only REGEX         rip only the songs whose name, such as \"Song 81\" or \"SEQ_12\", or title matches\n"
-    "  --effects            rip the sound effects too\n"
-    "  --stream-files       write the game's stream files (.strm) beside the set, in place of stream minis,\n"
-    "                       and a .txtp for each song that chains streams. They play at full level\n"
-    "  --bgm                rip only the music (the default)\n"
-    "  --fix-driver-bugs    fix the known bugs of the game's sound driver (default: rip them as the game\n"
-    "                       plays them). The Explorers games and Nine Hours, Nine Persons, Nine Doors take\n"
-    "                       the fix of DSE's key groups, and Osu! Tatakae! Ouendan 2 the fix of three\n"
-    "                       streams' rates\n"
-    "  --no-length          omit the length and fade tags\n"
-    "  --jobs N             the number of songs that run at once (default: the number of CPU threads)\n"
-    "  --game NAME, --artist NAME, --year DATE, --copyright TEXT\n"
-    "                       tags (--game defaults to the image's name)\n"
-    "  --by NAME            the 2sfby tag, written only when given\n"
-    "  --version            show the version\n"
-    "  -h, --help           show this help\n";
+// The paragraphs of the help that describe the tool.
+const std::vector<std::string> kDescription = {
+    "Rips each Nintendo DS cartridge image into a .2sflib, a .mini2sf for each song and a playlist, !playlist.m3u. "
+    "The library is the game's image, cut to what the music reads, with a stub that starts the song that the mini "
+    "names. The game's sound driver plays it.",
+    "Games: Beat City (USA), the three Pokémon Mystery Dungeon: Explorers games (USA), Super Princess Peach (USA), "
+    "M&M's Break 'Em (USA), the radio stations and music streams of Grand Theft Auto: Chinatown Wars (USA), and games "
+    "on the SDK's sound archives (SDAT) whose sound routines 2sfrip finds, such as The Legend of Zelda: Phantom "
+    "Hourglass (USA), Spirit Tracks (USA, Europe), Four Swords Anniversary Edition (USA, Europe), Pokémon Mystery "
+    "Dungeon: Blue Rescue Team (USA), Pokémon Diamond, Pearl, Platinum, HeartGold, SoulSilver, Black, White, Black 2 "
+    "and White 2 (USA), Mario Kart DS (USA), and the songs of n-Space's music player in Call of Duty 4: Modern "
+    "Warfare (USA) and 007: Blood Stone (USA). 2sfrip runs every mini of a game on the SDK's archives on its model of "
+    "the DS, and refuses the game when one fails. Such a set contains the archive's streams too: each stream file "
+    "goes in a library of its own. A game that runs only on a DSi runs in the model's DSi mode, and its set plays "
+    "only in 2sf's player."};
+
+// The options of 2sfrip that the rip frame doesn't read.
+const std::vector<xsflib::cli::HelpOption> kOptions = {
+    {"--effects", "rip the sound effects too"},
+    {"--stream-files",
+     "write the game's stream files (.strm) beside the set, in place of stream minis, and a .txtp for each song that "
+     "chains streams. They play at full level"},
+    {"--fix-driver-bugs",
+     "fix the known bugs of the game's sound driver (default: rip them as the game plays them). The Explorers games "
+     "and Nine Hours, Nine Persons, Nine Doors take the fix of DSE's key groups, and Osu! Tatakae! Ouendan 2 the fix "
+     "of three streams' rates"},
+};
 
 constexpr char kToolName[] = "2sfrip";
 
@@ -300,7 +289,7 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
 
         const std::vector<universomo::Sound> sounds =
             universomo::ReadSoundTable(FileOf(rom, std::string(profile->sound_table)));
-        std::fprintf(stderr, "%s: %s, Universomo's driver, %zu songs\n", input.c_str(),
+        std::fprintf(xsflib::cli::Progress(), "%s: %s, Universomo's driver, %zu songs\n", input.c_str(),
                      twosf::rip::LibraryBase(profile->game.game_code).c_str(), sounds.size());
         if (o.list)
         {
@@ -394,7 +383,23 @@ int main(int argc, char** argv)
     xsflib::cli::RipTool<Options> tool;
     tool.name = kToolName;
     tool.version = TWOSF_VERSION;
-    tool.usage = kUsage;
+    tool.suffix = "_2sf";
+    tool.description = kDescription;
+    tool.input_word = "image";
+    tool.sound_word = "song";
+    tool.list_help = "the songs";
+    tool.only_help = "rip only the songs whose name, such as \"Song 81\" or \"SEQ_12\", or title matches";
+    // --no-length only leaves out the tags. The SDK, DSE and SPD rips still run the analysis to find the songs that
+    // make no sound. The Krawall and WAD rips still run each mini as their check. Beat City's rip skips the analysis.
+    tool.no_length_text = "omit the length and fade tags";
+    tool.bgm_help = " (the default)";
+    tool.jobs_word = "songs";
+    tool.game_default = "the image's name";
+    // 2sfby names a person. 2sfrip writes it only when --by gives it. Each mini gets the ripper tag
+    // 2sfrip=2sfrip <version>.
+    tool.by_defaults_to_tool = false;
+    tool.droplet_app = false;
+    tool.options = kOptions;
     tool.modes = false;
     tool.archives = false;
     tool.parse_option = ParseOption;

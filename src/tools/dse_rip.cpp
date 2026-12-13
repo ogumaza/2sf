@@ -37,6 +37,8 @@
 #include "xsflib/bytes.h"
 #include "xsflib/cli/length_analysis.h"
 #include "xsflib/cli/parallel.h"
+#include "xsflib/cli/streams.h"
+#include "xsflib/text.h"
 
 #include "rip/boots.h"
 #include "rip/dse_set.h"
@@ -788,7 +790,8 @@ std::vector<StreamJob> StreamJobs(const Program& program, const xsflib::cli::Rip
         const rip::SadlHeader header = rip::ReadSadlHeader(file).value();
         if (!rip::SadlAudible(file, header, program.code.stream_build))
         {
-            std::fprintf(stderr, "%s (%s) plays no sound and is left out\n", label.c_str(), stream.path.c_str());
+            std::fprintf(xsflib::cli::Progress(), "%s (%s) plays no sound and is left out\n", label.c_str(),
+                         stream.path.c_str());
             continue;
         }
 
@@ -803,7 +806,10 @@ std::vector<StreamJob> StreamJobs(const Program& program, const xsflib::cli::Rip
 
     if (!effect_files.empty())
     {
-        std::fprintf(stderr, "%zu streamed sound effects are left out: --effects adds them\n", effect_files.size());
+        const std::size_t effects = effect_files.size();
+        std::fprintf(xsflib::cli::Progress(), "%s %s left out: --effects adds them\n",
+                     xsflib::Counted(effects, "streamed sound effect", "streamed sound effects").c_str(),
+                     xsflib::Plural(effects, "is", "are").c_str());
     }
 
     return jobs;
@@ -1237,7 +1243,8 @@ void DropCopies(const GameFiles& files, std::vector<Job>& jobs)
         };
         if (const auto earlier = std::ranges::find_if(kept, repeats); earlier != kept.end())
         {
-            std::fprintf(stderr, "%s (%s) repeats %s (%s): the same song, banks and start volume. It gets no mini\n",
+            std::fprintf(xsflib::cli::Progress(),
+                         "%s (%s) repeats %s (%s): the same song, banks and start volume. It gets no mini\n",
                          job.label.c_str(), StartName(job.start).c_str(), earlier->label.c_str(),
                          StartName(earlier->start).c_str());
             continue;
@@ -1483,8 +1490,7 @@ std::optional<ProgramSet> RipProgram(const Program& program, dse::Build build, c
         RunMinis(code, set, library, set_boots, hook_library->partial, files, build, o.jobs, jobs);
     if (failed > 0)
     {
-        error =
-            std::to_string(failed) + " of " + std::to_string(jobs.size()) + " minis don't play their song on the DS";
+        error = FailedMinis(failed, jobs.size(), "play", "song");
         return std::nullopt;
     }
 
@@ -1493,7 +1499,10 @@ std::optional<ProgramSet> RipProgram(const Program& program, dse::Build build, c
     std::erase_if(jobs, [](const Job& job) { return job.timing && job.timing->silent; });
     if (jobs.size() < before)
     {
-        std::fprintf(stderr, "%zu songs play no notes and are left out\n", before - jobs.size());
+        const std::size_t silent = before - jobs.size();
+        std::fprintf(xsflib::cli::Progress(), "%s no notes and %s left out\n",
+                     xsflib::Counted(silent, "song plays", "songs play").c_str(),
+                     xsflib::Plural(silent, "is", "are").c_str());
     }
 
     // A song that the game plays as an earlier one gets no mini. The library keeps its bytes.
@@ -1503,8 +1512,7 @@ std::optional<ProgramSet> RipProgram(const Program& program, dse::Build build, c
         RunStreams(program, set, library, set_boots, hook_library->partial, o.jobs, streams);
     if (failed_streams > 0)
     {
-        error = std::to_string(failed_streams) + " of " + std::to_string(streams.size()) +
-                " stream minis don't play their stream on the DS";
+        error = FailedMinis(failed_streams, streams.size(), "play", "stream", "stream mini");
         return std::nullopt;
     }
 
@@ -1588,7 +1596,7 @@ int RipDse(const std::string& input, const ntr::Rom& rom, const xsflib::cli::Rip
         programs.push_back(MakeProgram(rom, std::string(program.name), program.code));
     }
 
-    std::fprintf(stderr, "%s: DSE, the %s build, %zu files\n", input.c_str(), dse::NameOf(*build),
+    std::fprintf(xsflib::cli::Progress(), "%s: DSE, the %s build, %zu files\n", input.c_str(), dse::NameOf(*build),
                  programs.front()->files->dse.size());
     if (o.list)
     {
@@ -1640,7 +1648,7 @@ int RipDse(const std::string& input, const ntr::Rom& rom, const xsflib::cli::Rip
         {
             paths += (paths.empty() ? "" : ", ") + path;
         }
-        std::fprintf(stderr, "songs with no number or no bank are left out: %s\n", paths.c_str());
+        std::fprintf(xsflib::cli::Progress(), "songs with no number or no bank are left out: %s\n", paths.c_str());
     }
 
     const auto none = [](const auto& program_jobs)
@@ -1665,7 +1673,7 @@ int RipDse(const std::string& input, const ntr::Rom& rom, const xsflib::cli::Rip
         const Program& program = *programs[i];
         if (!program.name.empty())
         {
-            std::fprintf(stderr, "the program %s\n", program.name.c_str());
+            std::fprintf(xsflib::cli::Progress(), "the program %s\n", program.name.c_str());
         }
 
         std::optional<ProgramSet> set =
