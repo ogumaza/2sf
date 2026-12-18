@@ -7,8 +7,9 @@ music plays as it does in the game.
 
 `2sfrip` is the ripper. It supports Beat City, the games that play their music with the sound archive player of
 Nintendo's SDK from a sound archive (SDAT), nineteen games on Procyon Studio's Digital Sound Elements (DSE), Super
-Princess Peach on Nintendo SPD's sound driver, M&M's Break 'Em on a DS build of Krawall and the radio stations of Grand
-Theft Auto: Chinatown Wars. The games on DSE are the
+Princess Peach on Nintendo SPD's sound driver, M&M's Break 'Em on a DS build of Krawall, the radio stations of Grand
+Theft Auto: Chinatown Wars and LEGO Star Wars II: The Original Trilogy on Amaze Entertainment's module player. The
+games on DSE are the
 three Pokémon Mystery Dungeon: Explorers games, four Inazuma Eleven games, three Professor Layton games, three Shiren
 games, the three Luminous Arc games, Soma Bringer, Ni no Kuni and Nine Hours, Nine Persons, Nine Doors. More games
 and drivers will follow.
@@ -49,6 +50,7 @@ CPUs and the sound unit that runs the code of the game.
 | Nine Hours, Nine Persons, Nine Doors | USA (NTR-BSKE) | DSE | The music: 17 pieces, five of them at two or three levels, and 8 streams, three of them at two levels, then the sequence of M17_BGM_E_11 that the game never plays. `--effects` adds 1 streamed sound effect |
 | Super Princess Peach | USA (NTR-ASPE) | Nintendo SPD's | The music: 96 sounds of the music player and two variants |
 | M&M's Break 'Em | USA (NTR-A2VE), revisions 0 and 1 | Krawall, a DS build | The music: 23 pieces |
+| LEGO Star Wars II: The Original Trilogy | USA (NTR-AL7E), revisions 0 and 1, Europe (NTR-AL7P) and Japan (NTR-AL7J) | Amaze Entertainment's module player | The music: 29 pieces, and 9 more minis that start a piece from another section |
 | Grand Theft Auto: Chinatown Wars | USA (NTR-YGXE) | The game's stream manager | The five radio stations and the 8 other streams that the game plays at the music's volume. `--effects` adds 13 of the other 17 streams |
 | Pokémon Black | USA (TWL-IRBO) | The SDK's sound archive player, through the game's music manager | The music: 240 minis, with a mini for each state of a field piece's tracks that the game sets, and the two pieces of its download-play program with the minigame's last 20 s |
 | Pokémon White | USA (TWL-IRAO) | The SDK's sound archive player, through the game's music manager | The music: 240 minis, with a mini for each state of a field piece's tracks that the game sets, and the two pieces of its download-play program with the minigame's last 20 s |
@@ -341,7 +343,7 @@ cartridge's read commands from the image: the driver reads the song's file and i
 
 Each mini has its title, the game, the length and the fade, and the artist, the year and the copyright when the options
 give them. Each mini also gets the tag `2sfrip`, with the name and the version of the ripper that made it, such as
-`2sfrip=2sfrip 0.7.3`. The library has no tags. A song that loops plays two passes of its loop and fades over 7
+`2sfrip=2sfrip 0.8.0`. The library has no tags. A song that loops plays two passes of its loop and fades over 7
 seconds. A piece that ends stops at its last sound, with a fade of 1 second.
 
 The length counts from the first sound: the first sample that isn't 0 of what the player renders. Players that skip the
@@ -543,6 +545,28 @@ names. The game plays its sound effects as samples, with no sequence. `--effects
 recognises both revisions of the game by their code and checks the instructions of the main loop. It runs every mini on
 its model of the DS: the play routine has to return, and the stream has to run. The length comes from a model of
 Krawall's player: the start of the piece and two passes of its loop.
+
+### LEGO Star Wars II: The Original Trilogy
+
+LEGO Star Wars II plays its music with a player of Impulse Tracker modules on the ARM9, from one file,
+`Sound/SoundData.rom`. The player's tick runs in the VBlank interrupt and drives the hardware channels directly through
+the sound driver of Nintendo's SDK. The game plays a piece by its music number, at the level of its music option in a
+level and at full level elsewhere, and a level can start a piece from a later section of its song.
+
+A stub takes the place of the first routine of the game's main loop, and the game's set-up of its save returns at once:
+a set has no save. The stub sets the volume options to the game's defaults, plays the music number from the section that
+the mini gives, sets the piece's level and then waits for each frame. A mini stores those three numbers, and only the
+ones that differ from the library's. The library is the image of the game with `Sound/SoundData.rom` and the level data,
+`rom.bin`, at their sizes. They keep only the parts that the start-up and the pieces read, and the rest is zeros: the
+sound effects' samples are among the parts that no piece reads.
+
+The set has a mini for each state in which the game starts a piece: `Song 0` to `Song 28` by music number, each at the
+level of most of the scenes that start it. A piece that a level also starts from a later section gets a mini for each
+section after it, such as `Song 11_SECTION1`. The game plays its sound effects as samples, with no sequence.
+`--effects` therefore adds nothing. `2sfrip` recognises the four releases by their code and checks the instructions of
+the routines that the stub calls. It runs every mini on its model of the DS with each backup memory: the piece has to
+start at its level and sound, and the game may read only what the set keeps. The length comes from a walk of the piece as
+the game's code plays it: the start and two passes of its loop, or the end of a piece that ends.
 
 ### Grand Theft Auto: Chinatown Wars
 

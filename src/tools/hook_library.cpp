@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdio>
 
+#include "ntdlib/ntr/compact_image.h"
 #include "ntdlib/ntr/machine.h"
 #include "xsflib/byte_ranges.h"
 #include "xsflib/cli/streams.h"
@@ -68,7 +69,7 @@ std::optional<HookLibrary> MakeHookLibrary(const ntr::Rom& rom, uint32_t hook, c
     // The full image's boots must let the stub run. The library's boots follow.
     rip::BootProgress progress = ReportLibraryBoots(2 * backups.size());
     const std::vector<rip::HookBoot> full_hooks =
-        BootImage(image_of(rip::WholeFiles(rom, rip::EveryFile(rom))), hook, backups, progress);
+        BootImage(image_of(ntr::WholeFiles(rom, ntr::EveryFile(rom))), hook, backups, progress);
     for (std::size_t i = 0; i < backups.size(); i++)
     {
         if (!rip::LetsStubRun(full_hooks[i]))

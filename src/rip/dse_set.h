@@ -337,7 +337,7 @@ struct DseCode
 
     // The changes of the game's code that let the boot reach the hook (GamePatch). The ripper boots the game with them
     // and makes the set from that image (PatchedImage). The set's image therefore contains them.
-    std::span<const GamePatch> patches = {};
+    std::span<const ntdlib::ntr::GamePatch> patches = {};
 
     // For kCalls: the game's table of songs, where it gives a song's number in place of `bgm_format`. Each of its
     // `song_count` entries has 12 bytes: the address of the song's name, of its bank's name, and a byte that is 1 for a

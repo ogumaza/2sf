@@ -75,15 +75,6 @@ constexpr uint32_t kInfoTablesField = 8;
 constexpr uint32_t kInfoTables = 8;
 constexpr uint32_t kInfoHeaderBytes = 0x40;
 
-// The IPC's tag of the sound commands. A FIFO word with it gives a list's address in its bits 6 to 31.
-constexpr uint32_t kSoundTag = 7;
-constexpr uint32_t kTagBits = 0x1F;
-constexpr int kListShift = 6;
-
-// A command in main memory: the link to the next, the id, then four arguments.
-constexpr uint32_t kCommandId = 4;
-constexpr uint32_t kCommandArgs = 8;
-
 // A sequence file's offset of its data, and a bank's links to its wave archives: for each of its four slots, the wave
 // archive's address, then a link to the next bank that uses it.
 constexpr std::size_t kSequenceDataField = 0x18;
@@ -160,7 +151,7 @@ constexpr ntr::GameWord kApheWords[] = {
 // sequence) at 0x02005D6C, and sets the track mask when it isn't 0xFFFF (0x02005EB4). 0x02005DAC(sequence) starts the
 // five pieces whose records name player 6 on player 6 (StartSeqEx at 0x02005DDA): SEQ_BGM_TITLE (1003), TITLE01 (1004),
 // POKEMON_THEME (1007), ENDING (1016) and GF_LOGO (1173). Overlays 88 and 181 call it with 1007 and 1016.
-constexpr GamePatch kIrboPatches[] = {{.address = 0x0203368C, .expected = 0xE12FFF35, .value = 0xE1A00000}};
+constexpr ntr::GamePatch kIrboPatches[] = {{.address = 0x0203368C, .expected = 0xE12FFF35, .value = 0xE1A00000}};
 constexpr StubCall kIrboCalls[] = {MakeCall(0x02005D91, {Sound(), Constant(0xFFFF)})};
 constexpr StubCall kIrboPlayer6Calls[] = {MakeCall(0x02005DAD, {Sound()})};
 constexpr NumberCallsEntry kIrboNumbers[] = {{.player = 6, .calls = kIrboPlayer6Calls}};
@@ -236,7 +227,7 @@ constexpr std::array<TrackStateEntry, N> Relabeled(const TrackStateEntry (&rows)
 // callback is blx r5 at 0x020336A4. The patch makes that call a mov r0, r0. The field units' states are Black's, as
 // ntdlib's profile gives them for both games, with Opelucid City's SEQ_BGM_C_08_W in place of SEQ_BGM_C_08_B. The zone
 // table names _B, and the zone's BGM function (0x02013BEC) plays _W in its place (at 0x02013C1C).
-constexpr GamePatch kIraoPatches[] = {{.address = 0x020336A4, .expected = 0xE12FFF35, .value = 0xE1A00000}};
+constexpr ntr::GamePatch kIraoPatches[] = {{.address = 0x020336A4, .expected = 0xE12FFF35, .value = 0xE1A00000}};
 constexpr auto kIraoTrackStates = Relabeled(kIrboTrackStates, "SEQ_BGM_C_08_B", "SEQ_BGM_C_08_W");
 
 // Pokémon Black 2 (USA): Black's code at other addresses. The save read is 0x0203BFF8, Thumb, and its error callback is
@@ -254,7 +245,7 @@ constexpr auto kIraoTrackStates = Relabeled(kIrboTrackStates, "SEQ_BGM_C_08_B", 
 // 0x02006FFA). The screen then starts stream 0 through the manager's start (0x02007054 at 0x0219D0B6). The manager's
 // start calls NNS_SndArcStrmStart with the manager's handle, the stream and the offset 0 (0x0200707C). The screen sets
 // no volume. The stream's calls are those three calls.
-constexpr GamePatch kIreoPatches[] = {{.address = 0x0203C05E, .expected = 0x47A8, .value = 0x46C0, .bytes = 2}};
+constexpr ntr::GamePatch kIreoPatches[] = {{.address = 0x0203C05E, .expected = 0x47A8, .value = 0x46C0, .bytes = 2}};
 constexpr StubCall kIreoCalls[] = {MakeCall(0x02005DF5, {Sound(), Constant(0xFFFF)})};
 constexpr StubCall kIreoPlayer6Calls[] = {MakeCall(0x02005E11, {Sound()})};
 constexpr NumberCallsEntry kIreoNumbers[] = {{.player = 6, .calls = kIreoPlayer6Calls}};
@@ -317,7 +308,7 @@ constexpr TrackStateEntry kIreoTrackStates[] = {
 // manager's start of stream 0 (0x02007054 at 0x0219D0F6). The manager calls NNS_SndArcStrmStart, 0x0206DD10, at
 // 0x0200707C. The field units' states are Black 2's, with Opelucid City's SEQ_BGM_C_08_W in place of SEQ_BGM_C_08_B:
 // the zone's BGM function plays _W there (0x020189B8), as White's does.
-constexpr GamePatch kIrdoPatches[] = {{.address = 0x0203C08A, .expected = 0x47A8, .value = 0x46C0, .bytes = 2}};
+constexpr ntr::GamePatch kIrdoPatches[] = {{.address = 0x0203C08A, .expected = 0x47A8, .value = 0x46C0, .bytes = 2}};
 constexpr StubCall kIrdoStreamCalls[] = {MakeCall(0x0203A189, {Constant(1), Constant(0x16), Constant(0x120000)}),
                                          MakeCall(0x02006FC9, {Constant(0x16)}), MakeCall(0x02007055, {Sound()})};
 constexpr ntr::GameWord kIrdoWords[] = {
@@ -440,7 +431,7 @@ constexpr ntr::GameWord kAdaeWords[] = {
 // trace: a set without the patch below plays the same first sound, and its samples part from those of a set with the
 // patch 1.3 to 1.8 s into each piece. The patch leaves the call out, and the boot queues nothing.
 constexpr uint32_t kAmceHeap = 0x0217D110;
-constexpr GamePatch kAmcePatches[] = {{.address = 0x0210D720, .expected = 0xEB00002D, .value = 0xE1A00000}};
+constexpr ntr::GamePatch kAmcePatches[] = {{.address = 0x0210D720, .expected = 0xEB00002D, .value = 0xE1A00000}};
 constexpr StubCall kAmceCalls[] = {MakeCall(0x0212DA38, {WordOf(kAmceHeap), WordOf(0x0217C778)}),
                                    MakeCall(0x0212DA2C, {WordOf(kAmceHeap)}),
                                    MakeCall(0x0212E9CC, {Sound(), WordOf(kAmceHeap)}),
@@ -649,9 +640,9 @@ bool MatchesGame(std::span<const ntr::LoadedCode> code, const GameStartEntry& en
 
         return found != code.end() && ntr::WordAt(*found, word.address) == word.value;
     };
-    const auto patch_matches = [&arm9](const GamePatch& patch)
+    const auto patch_matches = [&arm9](const ntr::GamePatch& patch)
     {
-        return PatchMatches(arm9, patch);
+        return ntr::PatchMatches(arm9, patch);
     };
 
     return std::ranges::all_of(entry.words, word_matches) && std::ranges::all_of(entry.patches, patch_matches);
@@ -2367,9 +2358,9 @@ SdatSet MakeSdatSet(const ntr::Rom& rom, const SdatCode& code, const SdatStub& s
 
     ntr::CompactParts parts{.arm9 = ntr::UncompressedArm9(rom), .files = files};
     const uint32_t base = rom.Header().arm9.ram_address;
-    for (const GamePatch& patch : code.patches)
+    for (const ntr::GamePatch& patch : code.patches)
     {
-        ApplyPatch(parts.arm9, base, patch);
+        ntr::ApplyPatch(parts.arm9, base, patch);
     }
 
     // The fixes of the known bugs of iNiS's stream player that the set doesn't play.
@@ -2414,27 +2405,6 @@ SdatSet MakeSdatSet(const ntr::Rom& rom, const SdatCode& code, const SdatStub& s
     set.sound_word = set.stub + stub.sound_offset;
 
     return set;
-}
-
-std::optional<ntr::snd::CommandList> SoundCommands(std::span<const uint8_t> memory, uint32_t word)
-{
-    if ((word & kTagBits) != kSoundTag)
-    {
-        return std::nullopt;
-    }
-
-    ntr::snd::CommandList list;
-    for (uint32_t command = word >> kListShift; ntr::InMainMemory(memory, command); command = Word(memory, command))
-    {
-        ntr::snd::Command read{.id = static_cast<CommandId>(Word(memory, command + kCommandId))};
-        for (uint32_t i = 0; i < read.args.size(); i++)
-        {
-            read.args[i] = Word(memory, command + kCommandArgs + 4 * i);
-        }
-        list.push_back(read);
-    }
-
-    return list;
 }
 
 namespace
@@ -2755,7 +2725,8 @@ MiniRun RunMiniWith(const ntr::Rom& rom, const sdat::Archive& archive, const ntr
     StartFollower follower(run);
     machine->on_fifo_word = [&](bool to_arm7, uint32_t word)
     {
-        const std::optional<ntr::snd::CommandList> list = to_arm7 ? SoundCommands(memory, word) : std::nullopt;
+        const std::optional<ntr::snd::CommandList> list =
+            to_arm7 ? ntr::snd::SoundCommands(memory, word) : std::nullopt;
         if (!list)
         {
             return;

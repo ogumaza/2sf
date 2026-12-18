@@ -111,16 +111,6 @@ private:
     xsflib::cli::ProgressTicker ticker_; // after the counts, which its thread reads
 };
 
-// The IDs of every file of `rom`.
-std::set<uint32_t> EveryFile(const ntdlib::ntr::Rom& rom);
-
-// The files `ids` of `rom`, each whole, by ID: the files of a compact image (ntdlib/ntr/compact_image.h).
-std::map<uint32_t, std::vector<uint8_t>> WholeFiles(const ntdlib::ntr::Rom& rom, const std::set<uint32_t>& ids);
-
-// The image that the rippers boot as the game: `rom`'s image, or with `patches` the image with the ARM9 binary
-// decompressed and patched, and every file kept whole.
-std::vector<uint8_t> PatchedImage(const ntdlib::ntr::Rom& rom, std::span<const GamePatch> patches);
-
 // How a library's boot differs from a reference boot with the same backup memory, at the stop.
 struct BootDifference
 {

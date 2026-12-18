@@ -22,11 +22,9 @@
 #include <thread>
 #include <vector>
 
-#include "ntdlib/ntr/code.h"
 #include "ntdlib/ntr/machine.h"
 #include "ntdlib/ntr/rom.h"
 #include "ntdlib/ntr/sound.h"
-#include "xsflib/bytes.h"
 #include "xsflib/testing/check.h"
 #include "xsflib/testing/lines_of.h"
 
@@ -314,37 +312,6 @@ void TestLibraryFiles()
           "the files of either image's boots and the songs' files");
 }
 
-// The image that a ripper boots: the image itself without patches, and with a patch the ARM9 binary patched and every
-// file the same. The patch's check reads the expected word.
-void TestPatchedImage()
-{
-    const std::vector<uint8_t> image = twosf::testing::HaltingImage();
-    const ntdlib::ntr::Rom rom = ntdlib::ntr::Rom::Parse(image);
-    const uint32_t base = rom.Header().arm9.ram_address;
-    const twosf::rip::GamePatch patch = {.address = base, .expected = 0xEF060000, .value = 0xE1A00000};
-    const ntdlib::ntr::LoadedCode arm9 = ntdlib::ntr::Arm9Code(rom);
-
-    Check(twosf::rip::PatchedImage(rom, {}) == image, "no patches: the image itself");
-    Check(twosf::rip::PatchMatches(arm9, patch) &&
-              !twosf::rip::PatchMatches(arm9, {.address = base, .expected = 0xE1A00000, .value = 0}) &&
-              !twosf::rip::PatchMatches(arm9, {.address = base + 2, .expected = 0xEF060000, .value = 0}),
-          "a patch matches its expected word, at a multiple of 4");
-
-    const std::vector<uint8_t> patched_image = twosf::rip::PatchedImage(rom, std::span(&patch, 1));
-    const ntdlib::ntr::Rom patched = ntdlib::ntr::Rom::Parse(patched_image);
-    const ntdlib::ntr::LoadedCode patched_arm9 = ntdlib::ntr::Arm9Code(patched);
-    Check(xsflib::LoadLe32(patched_arm9.bytes.data()) == 0xE1A00000 &&
-              xsflib::LoadLe32(patched_arm9.bytes.data() + 4) == 0xEAFFFFFD,
-          "the patched image's ARM9 binary contains the patch, and the rest as it was");
-    const auto file = [](const ntdlib::ntr::Rom& of)
-    {
-        const auto found = std::ranges::find(of.Files(), "sound/sound_data.sdat", &ntdlib::ntr::RomFile::path);
-        const std::span<const uint8_t> bytes = of.FileData(found->id);
-        return std::vector<uint8_t>(bytes.begin(), bytes.end());
-    };
-    Check(file(patched) == file(rom), "the patched image keeps every file whole");
-}
-
 // The lines of a stage's boots that end after 500 ms each, with lines by time every `interval`.
 std::vector<std::string> BootProgressLines(std::chrono::steady_clock::duration interval)
 {
@@ -393,7 +360,6 @@ int main()
     TestCardPages();
     TestMergedBoot();
     TestLibraryFiles();
-    TestPatchedImage();
     TestBootProgress();
 
     return xsflib::testing::Summary("boots");

@@ -497,7 +497,7 @@ FullBoots BootFullImage(const ntr::Rom& rom, const rip::SdatCode& code, const ri
                         const rip::SoundArchive& found, std::span<const ntr::BackupMemory> backups,
                         xsflib::KnownBugs bugs, rip::BootProgress& progress)
 {
-    const rip::SdatSet full = rip::MakeSdatSet(rom, code, stub, rip::WholeFiles(rom, rip::EveryFile(rom)), bugs);
+    const rip::SdatSet full = rip::MakeSdatSet(rom, code, stub, ntr::WholeFiles(rom, ntr::EveryFile(rom)), bugs);
     const ntr::Rom full_rom = ntr::Rom::Parse(full.image);
     FullBoots boots;
     for (const ntr::BackupMemory& backup : backups)
@@ -532,14 +532,14 @@ LibraryParts LibraryFiles(const ntr::Rom& rom, const rip::SoundArchive& found, c
                           const std::vector<Job>& jobs, const std::set<uint32_t>& reserved,
                           const std::optional<rip::GameStreams>& game_streams)
 {
-    LibraryParts parts{.files = rip::WholeFiles(rom, read.files)};
+    LibraryParts parts{.files = ntr::WholeFiles(rom, read.files)};
     if (rip::PlaysLists(game_streams))
     {
         parts.files[*game_streams->list_file] = std::vector<uint8_t>(game_streams->list_bytes, 0);
     }
     if (ntr::RunsInDsiMode(rom.Header()))
     {
-        parts.files.merge(rip::WholeFiles(rom, {found.file_id}));
+        parts.files.merge(ntr::WholeFiles(rom, {found.file_id}));
         return parts;
     }
 
@@ -1281,7 +1281,7 @@ SetParts MiniParts(const SetRun& run, const std::vector<Job>& jobs, bool lengths
 struct Game
 {
     const ntr::Rom& rom;
-    const ntr::Rom& boot_rom; // the image of the game's boots, `hooks` (rip::PatchedImage)
+    const ntr::Rom& boot_rom; // the image of the game's boots, `hooks` (ntr::PatchedImage)
     const rip::SdatCode& code;
     const rip::HookState& hook;
     const rip::SoundArchive& found;
@@ -1792,7 +1792,7 @@ int RipSounds(const std::string& input, const Game& game, const xsflib::cli::Rip
 int RipDsImage(const std::string& input, const ntr::Rom& rom, const xsflib::cli::RipOptions& o, const SdatOptions& sdat,
                xsflib::cli::FileNameRegistries& names)
 {
-    const std::optional<rip::SoundArchive> any_archive = rip::FindSoundArchive(rom, rip::EveryFile(rom), false);
+    const std::optional<rip::SoundArchive> any_archive = rip::FindSoundArchive(rom, ntr::EveryFile(rom), false);
     if (!any_archive)
     {
         return Refuse(input, "2sfrip doesn't support this game (game code " + rom.Header().game_code +
@@ -1827,7 +1827,7 @@ int RipDsImage(const std::string& input, const ntr::Rom& rom, const xsflib::cli:
     // The game's state at the hook on each boot (rip/boots.h), on the whole image with the patches of the game's code,
     // and the sound archive that the game opened by then on the boot with no backup memory. Every boot must reach the
     // hook with the same sound heap: the stub uses its address.
-    const std::vector<uint8_t> boot_image = rip::PatchedImage(rom, code->patches);
+    const std::vector<uint8_t> boot_image = ntr::PatchedImage(rom, code->patches);
     const ntr::Rom boot_rom = ntr::Rom::Parse(boot_image);
     const std::vector<ntr::BackupMemory> backups = rip::BootBackups(rom.Header().game_code);
     std::vector<rip::HookState> hooks;

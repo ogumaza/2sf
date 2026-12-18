@@ -1337,7 +1337,8 @@ StreamRun RunStreamMini(std::span<const uint8_t> image, uint64_t hook_clock, con
     // without a loop at its end.
     machine->on_fifo_word = [&](bool to_arm7, uint32_t word)
     {
-        const std::optional<ntr::snd::CommandList> list = to_arm7 ? SoundCommands(memory, word) : std::nullopt;
+        const std::optional<ntr::snd::CommandList> list =
+            to_arm7 ? ntr::snd::SoundCommands(memory, word) : std::nullopt;
         if (!list)
         {
             return;

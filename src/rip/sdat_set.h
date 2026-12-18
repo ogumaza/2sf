@@ -211,7 +211,7 @@ struct SdatCode
 
     // The game's changes of its code (GamePatch), from FindSdatCode's table. The set's binary contains them, and the
     // rippers boot the game with them (PatchedImage).
-    std::vector<GamePatch> patches;
+    std::vector<ntdlib::ntr::GamePatch> patches;
 
     // For a game in FindSdatCode's table whose sound heap no scan finds, the word of main memory that holds the heap's
     // address at the hook (SoundHeapAt).
@@ -582,10 +582,6 @@ struct SdatSet
 
 SdatSet MakeSdatSet(const ntdlib::ntr::Rom& rom, const SdatCode& code, const SdatStub& stub,
                     const std::map<uint32_t, std::vector<uint8_t>>& files, xsflib::KnownBugs bugs = {});
-
-// The list of the driver's commands that the ARM9 sends with `word`, a word of the FIFO to the ARM7, read from
-// `memory`, the DS's main memory. Nothing for a word of another kind.
-std::optional<ntdlib::ntr::snd::CommandList> SoundCommands(std::span<const uint8_t> memory, uint32_t word);
 
 // How a command `id` in a list of the driver's commands after a sequence's start changes what the sequence plays: it
 // starts, prepares or stops a sequence, sets a variable, or sets a volume, a mute or a parameter of a player or a

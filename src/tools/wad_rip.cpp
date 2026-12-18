@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "ntdlib/ntr/code.h"
+#include "ntdlib/ntr/compact_image.h"
 #include "ntdlib/ntr/rom.h"
 #include "ntdlib/ntr/sound_routines.h"
 #include "ntdlib/rockstar/streams.h"
@@ -189,7 +190,7 @@ int RipWadStreams(const std::string& input, const ntr::Rom& game, const xsflib::
     }
 
     // The game with the profile's patches: the boots and the set start from it.
-    const std::vector<uint8_t> patched = rip::PatchedImage(game, profile->patches);
+    const std::vector<uint8_t> patched = ntr::PatchedImage(game, profile->patches);
     const ntr::Rom rom = ntr::Rom::Parse(patched);
 
     // The search of the SDK's routines gives OS_WaitVBlankIntr, a routine without arguments.
@@ -247,13 +248,7 @@ int RipWadStreams(const std::string& input, const ntr::Rom& game, const xsflib::
     const std::vector<bool> music = rip::MusicVolumeStreams(set.image, *profile, static_cast<uint32_t>(records.size()));
     if (o.list)
     {
-        for (const Job& job : StreamJobs(records, stations, music, true, xsflib::cli::RipOptions{}))
-        {
-            std::printf("%s\n", job.label.c_str());
-        }
-
-        std::fflush(stdout);
-        return 0;
+        return ListJobs(StreamJobs(records, stations, music, true, xsflib::cli::RipOptions{}));
     }
 
     std::vector<Job> jobs = StreamJobs(records, stations, music, effects, o);
@@ -282,18 +277,16 @@ int RipWadStreams(const std::string& input, const ntr::Rom& game, const xsflib::
         return Refuse(input, "no stream to rip");
     }
 
-    SetParts parts;
-    for (const Job& job : jobs)
+    // Each mini loads the library of its stream after the set's.
+    const auto block_of = [&](const Job& job)
     {
-        MiniSpec& mini = parts.minis.emplace_back();
-        mini.title = job.label;
-        mini.block = {set.start_word, rip::WadStartWords(*profile, job.stream)};
-        mini.libraries = {parts.libraries.size()};
-        parts.libraries.push_back({job.label, StreamBlock(file, *set_streams, job)});
-        if (o.lengths)
-        {
-            mini.timing = job.timing;
-        }
+        return Block{set.start_word, rip::WadStartWords(*profile, job.stream)};
+    };
+    SetParts parts{.minis = MinisOf(jobs, o.lengths, block_of)};
+    for (std::size_t i = 0; i < jobs.size(); i++)
+    {
+        parts.minis[i].libraries = {parts.libraries.size()};
+        parts.libraries.push_back({jobs[i].label, StreamBlock(file, *set_streams, jobs[i])});
     }
 
     return WriteSet(input, rom, set.image, parts, o, names);

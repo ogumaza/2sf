@@ -101,7 +101,7 @@ struct WadStreamProfile
 
     // The changes of the game's code that let the stub run the game's frame. The ripper boots the game with them and
     // makes the set from that image (PatchedImage).
-    std::span<const GamePatch> patches = {};
+    std::span<const ntdlib::ntr::GamePatch> patches = {};
 
     // The stream manager's object, the object of the game's sound, and the object of the sound's frame.
     uint32_t manager = 0;

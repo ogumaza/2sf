@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: MIT
 
 // The messages that 2sfrip's rips of every driver print: a refusal, the reason of a refusal for failed minis, the known
-// bugs that a set fixes, the lines of the long stages, and the minis that fail their runs. RunMiniJobs runs the minis
-// and prints those that fail.
+// bugs that a set fixes, the warning of a game whose sound effects aren't sequenced, the list of a rip's songs, the
+// lines of the long stages, and the minis that fail their runs. StartJobs lists or starts the jobs of a rip, and
+// RunMiniJobs runs the minis and prints those that fail.
 
 #pragma once
 
 #include <cstddef>
 #include <cstdio>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "xsflib/cli/length_analysis.h"
+#include "xsflib/cli/rip.h"
 #include "xsflib/known_bugs.h"
 
 #include "rip/boots.h"
@@ -37,6 +40,48 @@ std::string FailedMinis(std::size_t failed, std::size_t minis, std::string_view 
 // `fixed` is empty, prints the warning that --fix-driver-bugs changes nothing, with `why`.
 void ReportFixedBugs(std::span<const xsflib::KnownBug> fixed, const xsflib::KnownBugs& bugs,
                      std::string_view why = "this game takes no fix");
+
+// Prints the warning that --effects adds nothing, when `effects` asks for the sound effects and --bgm doesn't override
+// it: the game's sound effects are waves that no sequence plays, and a set leaves them out.
+void WarnEffectsNotSequenced(bool effects, const xsflib::cli::RipOptions& o);
+
+// Prints the label of each of `jobs`, one a line, on stdout: the list of a rip's songs (--list). A job has a `label`.
+// Returns 0, the exit code of the list.
+template <typename Job>
+int ListJobs(const std::vector<Job>& jobs)
+{
+    for (const Job& job : jobs)
+    {
+        std::printf("%s\n", job.label.c_str());
+    }
+
+    std::fflush(stdout);
+    return 0;
+}
+
+// The jobs of a rip of a game whose sound effects aren't sequenced, from `make_jobs(options)`. With --list, prints the
+// label of every job (ListJobs) and returns 0. Otherwise prints the warning of --effects (WarnEffectsNotSequenced) and
+// sets `jobs`. When no job is left, prints the refusal "no <what> to rip" and returns 1. Returns nothing when the rip
+// goes on.
+template <typename Job, typename MakeJobs>
+std::optional<int> StartJobs(const std::string& input, const xsflib::cli::RipOptions& o, bool effects,
+                             std::string_view what, const MakeJobs& make_jobs, std::vector<Job>& jobs)
+{
+    if (o.list)
+    {
+        return ListJobs(make_jobs(xsflib::cli::RipOptions{}));
+    }
+
+    WarnEffectsNotSequenced(effects, o);
+
+    jobs = make_jobs(o);
+    if (jobs.empty())
+    {
+        return Refuse(input, "no " + std::string(what) + " to rip");
+    }
+
+    return std::nullopt;
+}
 
 // Prints "booting the game to the hook (4 boots)": the line before the boots that start a rip, with their count. The
 // boots take seconds, and the line shows what runs meanwhile. Returns the progress of the boots (rip::BootProgress).

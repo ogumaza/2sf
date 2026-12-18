@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 
+#include "xsflib/cli/rip.h"
 #include "xsflib/cli/streams.h"
 #include "xsflib/known_bugs.h"
 #include "xsflib/text.h"
@@ -56,6 +57,15 @@ rip::BootProgress ReportGameBoots(std::size_t boots)
                  xsflib::Counted(boots, "boot", "boots").c_str());
 
     return rip::BootProgress(boots, xsflib::cli::Progress());
+}
+
+void WarnEffectsNotSequenced(bool effects, const xsflib::cli::RipOptions& o)
+{
+    if (effects && !o.bgm)
+    {
+        std::fprintf(stderr,
+                     "warning: --effects adds nothing: this game's sound effects are waves that no sequence plays\n");
+    }
 }
 
 rip::BootProgress ReportMainLoopBoots(std::size_t boots)

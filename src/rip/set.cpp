@@ -15,6 +15,7 @@
 
 #include "ntdlib/arm/assembler.h"
 #include "ntdlib/ntr/arm7.h"
+#include "ntdlib/ntr/compact_image.h"
 #include "ntdlib/ntr/machine.h"
 #include "ntdlib/ntr/main_memory.h"
 #include "ntdlib/ntr/sound.h"
@@ -186,7 +187,7 @@ std::optional<MainLoopSet> MakeMainLoopSet(const ntdlib::ntr::Rom& rom, const Ma
         }
     };
 
-    const std::optional<SetImage> whole = MakeSetImage(rom, game, stub, EveryFile(rom), error);
+    const std::optional<SetImage> whole = MakeSetImage(rom, game, stub, ntdlib::ntr::EveryFile(rom), error);
     if (!whole)
     {
         return std::nullopt;

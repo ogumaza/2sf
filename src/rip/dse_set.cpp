@@ -503,7 +503,7 @@ constexpr DseStreamKind kLayton4LondonLifeStreams[] = {
                 {.routine = 0x020D8659, .arguments = {0, 0, 0, 0}, .registers = 1}}}},
 };
 
-constexpr GamePatch kLayton4LondonLifePatches[] = {
+constexpr ntr::GamePatch kLayton4LondonLifePatches[] = {
     {.address = 0x02000CAC, .expected = 0xE5900000, .value = 0xE3A00004}};
 
 constexpr DseCode kLayton4LondonLife = {
@@ -1300,9 +1300,9 @@ bool CheckDseCode(const ntr::Rom& rom, const DseCode& game, std::string& error)
     };
 
     // A set's library contains the patched word (MakeDseSet).
-    for (const GamePatch& patch : game.patches)
+    for (const ntr::GamePatch& patch : game.patches)
     {
-        if (!PatchMatches(loaded.front(), patch) && !PatchMatches(loaded.front(), PatchedWord(patch)))
+        if (!ntr::PatchMatches(loaded.front(), patch) && !ntr::PatchMatches(loaded.front(), ntr::PatchedWord(patch)))
         {
             error = "the game's code at " + xsflib::Hex(patch.address, 8, true) + " isn't the code that 2sfrip patches";
             return false;

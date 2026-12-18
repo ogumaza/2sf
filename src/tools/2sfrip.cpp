@@ -32,6 +32,7 @@
 #include "xsflib/known_bugs.h"
 #include "xsflib/rip/length.h"
 
+#include "rip/amaze_set.h"
 #include "rip/boots.h"
 #include "rip/dse_set.h"
 #include "rip/library_name.h"
@@ -39,6 +40,7 @@
 #include "rip/profile.h"
 #include "rip/set.h"
 #include "rip/spd_set.h"
+#include "tools/amaze_rip.h"
 #include "tools/dse_rip.h"
 #include "tools/krawall_rip.h"
 #include "tools/messages.h"
@@ -58,7 +60,8 @@ const std::vector<std::string> kDescription = {
     "The library is the game's image, cut to what the music reads, with a stub that starts the song that the mini "
     "names. The game's sound driver plays it.",
     "Games: Beat City (USA), the three Pokémon Mystery Dungeon: Explorers games (USA), Super Princess Peach (USA), "
-    "M&M's Break 'Em (USA), the radio stations and music streams of Grand Theft Auto: Chinatown Wars (USA), and games "
+    "M&M's Break 'Em (USA), the radio stations and music streams of Grand Theft Auto: Chinatown Wars (USA), LEGO Star "
+    "Wars II: The Original Trilogy (USA, Europe, Japan), and games "
     "on the SDK's sound archives (SDAT) whose sound routines 2sfrip finds, such as The Legend of Zelda: Phantom "
     "Hourglass (USA), Spirit Tracks (USA, Europe), Four Swords Anniversary Edition (USA, Europe), Pokémon Mystery "
     "Dungeon: Blue Rescue Team (USA), Pokémon Diamond, Pearl, Platinum, HeartGold, SoulSilver, Black, White, Black 2 "
@@ -238,11 +241,13 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
         const bool spd = twosf::rip::ListsSpdGame(game_code);
         const bool krawall = twosf::rip::ListsKrawallGame(game_code);
         const bool wad_streams = twosf::rip::ListsWadStreamGame(game_code);
+        const bool amaze = twosf::rip::ListsAmazeGame(game_code);
 
         // Only the games on DSE and on the SDK's sound archives take fixes of their driver's known bugs. Their rips say
         // whether the game takes one.
         const xsflib::KnownBugs bugs(o.known_bugs, false);
-        const bool sdat = !dse && !spd && !krawall && !wad_streams && !twosf::rip::ListsUniversomoGame(game_code);
+        const bool sdat =
+            !dse && !spd && !krawall && !wad_streams && !amaze && !twosf::rip::ListsUniversomoGame(game_code);
         if (!dse && !sdat)
         {
             twosf::tools::ReportFixedBugs({}, bugs);
@@ -278,6 +283,11 @@ int RipInput(const std::string& input, const Options& o, xsflib::cli::FileNameRe
         if (wad_streams)
         {
             return twosf::tools::RipWadStreams(input, rom, o, o.effects, names);
+        }
+
+        if (amaze)
+        {
+            return twosf::tools::RipAmaze(input, rom, o, o.effects, names);
         }
 
         std::string error;

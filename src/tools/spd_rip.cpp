@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "ntdlib/ntr/compact_image.h"
 #include "ntdlib/ntr/machine.h"
 #include "ntdlib/spd/driver.h"
 #include "ntdlib/spd/loops.h"
@@ -337,7 +338,7 @@ int RipSpd(const std::string& input, const ntr::Rom& rom, const xsflib::cli::Rip
     {
         return RefuseGame(input, error);
     }
-    const rip::SpdSet set = rip::MakeSpdSet(rom, *code, stub, rip::WholeFiles(rom, library->files));
+    const rip::SpdSet set = rip::MakeSpdSet(rom, *code, stub, ntr::WholeFiles(rom, library->files));
 
     const std::size_t failed = RunMinis(*code, set, library->boots, data, o.jobs, jobs);
     if (failed > 0)

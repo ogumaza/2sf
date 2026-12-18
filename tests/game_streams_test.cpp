@@ -23,6 +23,7 @@
 #include "ntdlib/nspace/game.h"
 #include "ntdlib/nspace/song.h"
 #include "ntdlib/ntr/code.h"
+#include "ntdlib/ntr/compact_image.h"
 #include "ntdlib/ntr/rom.h"
 #include "ntdlib/ntr/sound.h"
 #include "ntdlib/sdat/decode.h"
@@ -329,7 +330,7 @@ void TestNspaceSongs()
     const Bytes image = NspaceImage("BJBE");
     const ntdlib::ntr::Rom rom = ntdlib::ntr::Rom::Parse(image);
     const std::optional<twosf::rip::SoundArchive> archive =
-        twosf::rip::FindSoundArchive(rom, twosf::rip::EveryFile(rom), false);
+        twosf::rip::FindSoundArchive(rom, ntdlib::ntr::EveryFile(rom), false);
     const Bytes unread_image = NspaceImage("CTWE");
     const Bytes changed_image = NspaceImage("BJBE", true);
     const ntdlib::ntr::Rom unread = ntdlib::ntr::Rom::Parse(unread_image);
@@ -450,7 +451,7 @@ void TestInisSongs()
     const Bytes image = InisImage("AOSE", InisFiles());
     const ntdlib::ntr::Rom rom = ntdlib::ntr::Rom::Parse(image);
     const std::optional<twosf::rip::SoundArchive> archive =
-        twosf::rip::FindSoundArchive(rom, twosf::rip::EveryFile(rom), false);
+        twosf::rip::FindSoundArchive(rom, ntdlib::ntr::EveryFile(rom), false);
     std::string error;
 
     const std::optional<twosf::rip::GameStreams> found = twosf::rip::FindGameStreams(rom, &*archive, error, 0);
@@ -595,7 +596,7 @@ void TestInisOutsideLoop()
                                            {"data/bgm/title", BgmList(0, ntdlib::inis::kUntilStopped, {1})}});
     const ntdlib::ntr::Rom rom = ntdlib::ntr::Rom::Parse(image);
     const std::optional<twosf::rip::SoundArchive> archive =
-        twosf::rip::FindSoundArchive(rom, twosf::rip::EveryFile(rom), false);
+        twosf::rip::FindSoundArchive(rom, ntdlib::ntr::EveryFile(rom), false);
     std::string error;
 
     const std::optional<twosf::rip::GameStreams> found = twosf::rip::FindGameStreams(rom, &*archive, error, 0);
@@ -621,7 +622,7 @@ void TestInisRefusals()
     const Bytes long_image = InisImage("AOSE", files);
     const ntdlib::ntr::Rom long_rom = ntdlib::ntr::Rom::Parse(long_image);
     const std::optional<twosf::rip::SoundArchive> archive =
-        twosf::rip::FindSoundArchive(long_rom, twosf::rip::EveryFile(long_rom), false);
+        twosf::rip::FindSoundArchive(long_rom, ntdlib::ntr::EveryFile(long_rom), false);
     std::string long_error;
     const bool long_none = !twosf::rip::FindGameStreams(long_rom, &*archive, long_error, 0);
     Check(long_none && long_error ==
@@ -682,7 +683,7 @@ void TestInisLongLead()
                                            {"data/bgm/title", BgmList(0, ntdlib::inis::kUntilStopped, {0, 0, 0, 4})}});
     const ntdlib::ntr::Rom rom = ntdlib::ntr::Rom::Parse(image);
     const std::optional<twosf::rip::SoundArchive> archive =
-        twosf::rip::FindSoundArchive(rom, twosf::rip::EveryFile(rom), false);
+        twosf::rip::FindSoundArchive(rom, ntdlib::ntr::EveryFile(rom), false);
 
     const auto songs = [&](uint64_t hook_clock)
     {
@@ -741,7 +742,7 @@ void TestInisEntryLevels()
                                   {127, 100, 0, 127, 110});
     const ntdlib::ntr::Rom rom = ntdlib::ntr::Rom::Parse(image);
     const std::optional<twosf::rip::SoundArchive> archive =
-        twosf::rip::FindSoundArchive(rom, twosf::rip::EveryFile(rom), false);
+        twosf::rip::FindSoundArchive(rom, ntdlib::ntr::EveryFile(rom), false);
     const std::optional<twosf::rip::GameStreams> found = InisSongsAt(rom, archive, 0, "Ouendan 2's songs");
     const std::optional<twosf::rip::GameStreams> late = InisSongsAt(rom, archive, kLongLeadHook, "Ouendan 2's songs");
     if (!found || !late)
@@ -777,7 +778,7 @@ void TestInisEntryLevels()
     const Bytes eba = InisImage("AOSE", InisFiles(), {127, 100, 0, 127, 110});
     const ntdlib::ntr::Rom eba_rom = ntdlib::ntr::Rom::Parse(eba);
     const std::optional<twosf::rip::SoundArchive> eba_archive =
-        twosf::rip::FindSoundArchive(eba_rom, twosf::rip::EveryFile(eba_rom), false);
+        twosf::rip::FindSoundArchive(eba_rom, ntdlib::ntr::EveryFile(eba_rom), false);
     std::string eba_error;
     const std::optional<twosf::rip::GameStreams> eba_found =
         twosf::rip::FindGameStreams(eba_rom, &*eba_archive, eba_error, 0);
@@ -851,7 +852,7 @@ void TestInisOddTimer()
     {
         const ntdlib::ntr::Rom rom = ntdlib::ntr::Rom::Parse(image);
         const std::optional<twosf::rip::SoundArchive> archive =
-            twosf::rip::FindSoundArchive(rom, twosf::rip::EveryFile(rom), false);
+            twosf::rip::FindSoundArchive(rom, ntdlib::ntr::EveryFile(rom), false);
         if (!archive || ntdlib::sdat::StreamOf(archive->archive, 1).timer != 47)
         {
             return std::nullopt;

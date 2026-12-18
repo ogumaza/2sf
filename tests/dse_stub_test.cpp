@@ -18,6 +18,7 @@
 
 #include "ntdlib/arm/cpu.h"
 #include "ntdlib/ntr/code.h"
+#include "ntdlib/ntr/compact_image.h"
 #include "ntdlib/ntr/rom.h"
 #include "ntdlib/testing/nds_files.h"
 #include "xsflib/bytes.h"
@@ -295,7 +296,7 @@ std::string RunThumbStub(const DseStart& start, const DseCode& code, const twosf
     const twosf::rip::DseStub stub =
         stream != nullptr ? twosf::rip::BuildDseStreamStub(code, *stream) : twosf::rip::BuildDseStub(code, start);
     const twosf::rip::DseSet set =
-        twosf::rip::MakeDseSet(rom, code, stub, twosf::rip::WholeFiles(rom, twosf::rip::EveryFile(rom)));
+        twosf::rip::MakeDseSet(rom, code, stub, ntdlib::ntr::WholeFiles(rom, ntdlib::ntr::EveryFile(rom)));
     Check(xsflib::LoadLe32(&set.image[set.start_word]) == start.number,
           "the start word of the Thumb set is the number");
 
@@ -552,7 +553,7 @@ void TestSongStubByName()
         const DseStart start = {.level = level, .name = ":m04_bgm_d_04"};
         const twosf::rip::DseStub stub = twosf::rip::BuildDseStub(code, start);
         const twosf::rip::DseSet set =
-            twosf::rip::MakeDseSet(rom, code, stub, twosf::rip::WholeFiles(rom, twosf::rip::EveryFile(rom)));
+            twosf::rip::MakeDseSet(rom, code, stub, ntdlib::ntr::WholeFiles(rom, ntdlib::ntr::EveryFile(rom)));
         Memory memory;
         LoadSetCode(memory, set);
         xsflib::StoreLe32(memory.At(kObjectPointer), kObject);
@@ -615,7 +616,7 @@ void TestArmStubAway()
     const DseStart start = {.number = 0x2A};
     const twosf::rip::DseStub stub = twosf::rip::BuildDseStub(code, start);
     const twosf::rip::DseSet set =
-        twosf::rip::MakeDseSet(rom, code, stub, twosf::rip::WholeFiles(rom, twosf::rip::EveryFile(rom)));
+        twosf::rip::MakeDseSet(rom, code, stub, ntdlib::ntr::WholeFiles(rom, ntdlib::ntr::EveryFile(rom)));
 
     Memory memory;
     LoadSetCode(memory, set);
@@ -640,7 +641,7 @@ void TestArmStubAway()
     const auto make_set = [&rom, &code, &stub]
     {
         static_cast<void>(
-            twosf::rip::MakeDseSet(rom, code, stub, twosf::rip::WholeFiles(rom, twosf::rip::EveryFile(rom))));
+            twosf::rip::MakeDseSet(rom, code, stub, ntdlib::ntr::WholeFiles(rom, ntdlib::ntr::EveryFile(rom))));
     };
 
     code.hook_end = kBase + 0x404;
@@ -689,12 +690,12 @@ void TestOverlayHook()
     const twosf::rip::DseStub stub = twosf::rip::BuildDseStub(code, start);
 
     const twosf::rip::DseSet set =
-        twosf::rip::MakeDseSet(rom, code, stub, twosf::rip::WholeFiles(rom, twosf::rip::EveryFile(rom)));
+        twosf::rip::MakeDseSet(rom, code, stub, ntdlib::ntr::WholeFiles(rom, ntdlib::ntr::EveryFile(rom)));
     const ntdlib::ntr::Rom set_rom = ntdlib::ntr::Rom::Parse(set.image);
     const std::span<const uint8_t> overlay = set_rom.FileData(set_rom.Arm9Overlays().front().file_id);
     const auto without = [&]
     {
-        twosf::rip::MakeDseSet(rom, code, stub, twosf::rip::WholeFiles(rom, {1, 2}));
+        twosf::rip::MakeDseSet(rom, code, stub, ntdlib::ntr::WholeFiles(rom, {1, 2}));
     };
 
     Check(
@@ -713,7 +714,7 @@ void TestOverlayHook()
     code.stub = kOverlay + 0x100;
     code.stub_end = kOverlay + 0x180;
     const twosf::rip::DseSet away =
-        twosf::rip::MakeDseSet(rom, code, stub, twosf::rip::WholeFiles(rom, twosf::rip::EveryFile(rom)));
+        twosf::rip::MakeDseSet(rom, code, stub, ntdlib::ntr::WholeFiles(rom, ntdlib::ntr::EveryFile(rom)));
     const ntdlib::ntr::Rom away_rom = ntdlib::ntr::Rom::Parse(away.image);
     const std::span<const uint8_t> away_overlay = away_rom.FileData(away_rom.Arm9Overlays().front().file_id);
     Check(xsflib::LoadLe32(&away_overlay[0x44]) == kOverlay + 0x100 &&
@@ -726,7 +727,7 @@ void TestOverlayHook()
     code.stub_end = kBase + 0x180;
     const auto apart = [&]
     {
-        twosf::rip::MakeDseSet(rom, code, stub, twosf::rip::WholeFiles(rom, twosf::rip::EveryFile(rom)));
+        twosf::rip::MakeDseSet(rom, code, stub, ntdlib::ntr::WholeFiles(rom, ntdlib::ntr::EveryFile(rom)));
     };
     Check(xsflib::testing::ErrorOf<std::runtime_error>(apart) ==
               "a stub away from the hook requires both in the ARM9 binary or both in one overlay",
@@ -904,7 +905,7 @@ void TestKnownBugFix()
     const auto words_of = [&](xsflib::KnownBugs bugs)
     {
         const twosf::rip::DseSet set =
-            twosf::rip::MakeDseSet(rom, code, stub, twosf::rip::WholeFiles(rom, twosf::rip::EveryFile(rom)), bugs);
+            twosf::rip::MakeDseSet(rom, code, stub, ntdlib::ntr::WholeFiles(rom, ntdlib::ntr::EveryFile(rom)), bugs);
         const ntdlib::ntr::LoadedCode set_code = ntdlib::ntr::Arm9Code(ntdlib::ntr::Rom::Parse(set.image));
         std::array<uint32_t, 5> words = {};
         for (std::size_t i = 0; i < kOriginal.size(); i++)

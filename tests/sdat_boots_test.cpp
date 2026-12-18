@@ -16,6 +16,7 @@
 #include "ntdlib/arm/assembler.h"
 #include "ntdlib/ntr/archive_player.h"
 #include "ntdlib/ntr/code.h"
+#include "ntdlib/ntr/compact_image.h"
 #include "ntdlib/ntr/machine.h"
 #include "ntdlib/ntr/rom.h"
 #include "ntdlib/ntr/snd/driver.h"
@@ -405,11 +406,11 @@ void TestLibraryReadsDroppedFile()
     };
     const auto set_image = [&](const std::set<uint32_t>& ids)
     {
-        return twosf::rip::MakeSdatSet(rom, code, stub, twosf::rip::WholeFiles(rom, ids)).image;
+        return twosf::rip::MakeSdatSet(rom, code, stub, ntdlib::ntr::WholeFiles(rom, ids)).image;
     };
 
     const std::vector<twosf::rip::HookState> game = boots(image);
-    const std::vector<twosf::rip::HookState> full = boots(set_image(twosf::rip::EveryFile(rom)));
+    const std::vector<twosf::rip::HookState> full = boots(set_image(ntdlib::ntr::EveryFile(rom)));
     const std::set<uint32_t> game_files = twosf::rip::MergedHook(game).files;
     const twosf::rip::BootFiles full_read{.files = twosf::rip::MergedHook(full).files};
     const std::set<uint32_t> every_read = twosf::rip::LibraryRead({.files = game_files}, full_read).files;
@@ -538,10 +539,10 @@ void TestLibraryReadsPages()
     {
         return;
     }
-    std::map<uint32_t, std::vector<uint8_t>> library_files = twosf::rip::WholeFiles(rom, {archive_id});
+    std::map<uint32_t, std::vector<uint8_t>> library_files = ntdlib::ntr::WholeFiles(rom, {archive_id});
     library_files[archive_id] = *cut;
-    const std::vector<twosf::rip::HookState> full =
-        boots(twosf::rip::MakeSdatSet(rom, code, stub, twosf::rip::WholeFiles(rom, twosf::rip::EveryFile(rom))).image);
+    const std::vector<twosf::rip::HookState> full = boots(
+        twosf::rip::MakeSdatSet(rom, code, stub, ntdlib::ntr::WholeFiles(rom, ntdlib::ntr::EveryFile(rom))).image);
     const std::vector<twosf::rip::HookState> library =
         boots(twosf::rip::MakeSdatSet(rom, code, stub, library_files).image);
 

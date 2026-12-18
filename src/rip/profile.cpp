@@ -84,7 +84,7 @@ const MainLoopGame* const kKrawallGames[] = {&kBreakEm};
 // reads as a lowered radio (0x14). The second patch branches from the station's case to the level of 0x7F
 // (0x02015DB2), past all three sources: the level that a station fades in to when the game requests it before a game
 // starts.
-constexpr GamePatch kChinatownWarsPatches[] = {
+constexpr ntdlib::ntr::GamePatch kChinatownWarsPatches[] = {
     {.address = 0x02010BA2, .expected = 0xF000, .value = 0x46C0, .bytes = 2},
     {.address = 0x02010BA4, .expected = 0xFFA3, .value = 0x46C0, .bytes = 2},
     {.address = 0x02015D7A, .expected = 0x492D, .value = 0xE01A, .bytes = 2},
@@ -222,9 +222,9 @@ const WadStreamProfile* FindWadStreamProfile(const ntdlib::ntr::Rom& rom, std::s
     }
 
     const ntdlib::ntr::LoadedCode arm9 = ntdlib::ntr::Arm9Code(rom);
-    for (const GamePatch& patch : profile.patches)
+    for (const ntdlib::ntr::GamePatch& patch : profile.patches)
     {
-        if (!PatchMatches(arm9, patch))
+        if (!ntdlib::ntr::PatchMatches(arm9, patch))
         {
             error = "the game's code differs from the profile of " + LibraryBase(profile.game_code) +
                     ". Only the first US release is supported.";

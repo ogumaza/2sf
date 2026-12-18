@@ -18,35 +18,6 @@
 namespace twosf::rip
 {
 
-// A change of the game's code that a set makes: the word or halfword (`bytes`, 4 or 2) at `address` of the ARM9 binary,
-// `expected` in the game, becomes `value`. A set patches a game's code only where the game can't reach its music
-// otherwise, such as a save check that stops the boot without a backup memory.
-struct GamePatch
-{
-    friend bool operator==(const GamePatch&, const GamePatch&) = default;
-
-    uint32_t address = 0;
-    uint32_t expected = 0;
-    uint32_t value = 0;
-    uint32_t bytes = 4;
-};
-
-// Whether `arm9`, the ARM9 binary decompressed, contains `patch.expected` at the patch's address, as a word or a
-// halfword at a multiple of its size.
-bool PatchMatches(const ntdlib::ntr::LoadedCode& arm9, const GamePatch& patch);
-
-// `patch` as a patch that expects its value. It checks a set's library, where the word is already patched.
-inline GamePatch PatchedWord(const GamePatch& patch)
-{
-    GamePatch patched = patch;
-    patched.expected = patch.value;
-
-    return patched;
-}
-
-// Writes `patch` into `arm9`, the ARM9 binary decompressed. `arm9` starts at `base`.
-void ApplyPatch(std::span<uint8_t> arm9, uint32_t base, const GamePatch& patch);
-
 // Writes into `arm9`, the ARM9 binary decompressed at `base`, the fixed words of each of `fixes` whose bug `bugs`
 // doesn't play. Returns those bugs, each once, in the order of `fixes`. `fixes` are fixes whose original words `arm9`
 // contains, such as the result of a CodeFixesOf on the same bytes. Throws std::logic_error for a word of an overlay and

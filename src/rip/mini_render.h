@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -80,6 +81,12 @@ RenderReport TimeFromRender(xsflib::rip::Timing& timing, double start_ms, const 
 // `label` in its message, when the player fails.
 RenderReport TimeFromPlayer(std::vector<uint8_t> image, double start_ms, const std::string& label,
                             xsflib::rip::Timing& timing);
+
+// The timing that `measure` gives, timed from the render of `image` (TimeFromPlayer) and reported (PrintRenderReport).
+// When `measure` or the player throws, prints "warning: LABEL: ..." to stderr and returns nothing: the mini then has
+// no length tags.
+std::optional<xsflib::rip::Timing> MeasuredTiming(std::vector<uint8_t> image, double start_ms, const std::string& label,
+                                                  const std::function<xsflib::rip::Timing()>& measure);
 
 // Prints `report` about the mini `label` to stderr: each warning as "warning: LABEL: ...", then each note as
 // "LABEL: ...".

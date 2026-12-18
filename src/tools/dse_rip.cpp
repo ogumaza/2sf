@@ -32,6 +32,7 @@
 #include "ntdlib/dse/sets.h"
 #include "ntdlib/dse/ticks.h"
 #include "ntdlib/ntr/code.h"
+#include "ntdlib/ntr/compact_image.h"
 #include "ntdlib/ntr/machine.h"
 #include "xsflib/byte_ranges.h"
 #include "xsflib/bytes.h"
@@ -547,7 +548,7 @@ bool IsUnused(const rip::DseCode& code, const rip::DseStart& start, const rip::D
 }
 
 // A program of the game whose songs a set rips: the game, or a second program (rip::DseProgram). A second program's rip
-// boots the image with its patches (rip::PatchedImage). Its songs' titles end with "_" and its name: its songs can have
+// boots the image with its patches (ntr::PatchedImage). Its songs' titles end with "_" and its name: its songs can have
 // the labels of the game's songs.
 struct Program
 {
@@ -568,7 +569,7 @@ std::unique_ptr<Program> MakeProgram(const ntr::Rom& rom, std::string name, cons
     program->code = code;
     if (!code.patches.empty())
     {
-        program->image = rip::PatchedImage(rom, code.patches);
+        program->image = ntr::PatchedImage(rom, code.patches);
         program->parsed.emplace(ntr::Rom::Parse(program->image));
     }
     program->rom = program->parsed ? &*program->parsed : &rom;
@@ -1440,7 +1441,7 @@ std::optional<ProgramSet> RipProgram(const Program& program, dse::Build build, c
     // read on the full image, from its hook on the boot with no backup memory.
     if (!song_files->read.empty())
     {
-        const rip::DseSet full = rip::MakeDseSet(rom, code, stub, rip::WholeFiles(rom, rip::EveryFile(rom)), bugs);
+        const rip::DseSet full = rip::MakeDseSet(rom, code, stub, ntr::WholeFiles(rom, ntr::EveryFile(rom)), bugs);
         const ntr::BackupMemory none;
         const ntr::Rom full_rom = ntr::Rom::Parse(full.image);
         const rip::SetBoot boot = [&]

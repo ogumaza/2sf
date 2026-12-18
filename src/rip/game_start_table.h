@@ -141,7 +141,7 @@ struct GameStartEntry
     std::span<const StubCall> effect_calls = {};
     uint32_t park = 0;
     std::optional<StubCall> wait;
-    std::span<const GamePatch> patches;
+    std::span<const ntdlib::ntr::GamePatch> patches;
     std::optional<uint32_t> heap_word;
     std::span<const ntdlib::ntr::GameWord> words;
     std::span<const GameStateEntry> states = {};

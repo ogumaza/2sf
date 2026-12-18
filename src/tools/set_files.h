@@ -85,6 +85,26 @@ struct SetParts
     std::vector<ProgramParts> programs;
 };
 
+// The minis of `jobs`, in their order: each titled with the job's label, with the block `block_of(job)`, and with
+// `lengths` the job's timing. A job has a `label` and an optional `timing`.
+template <typename Job, typename BlockOf>
+std::vector<MiniSpec> MinisOf(const std::vector<Job>& jobs, bool lengths, const BlockOf& block_of)
+{
+    std::vector<MiniSpec> minis;
+    for (const Job& job : jobs)
+    {
+        MiniSpec& mini = minis.emplace_back();
+        mini.title = job.label;
+        mini.block = block_of(job);
+        if (lengths)
+        {
+            mini.timing = job.timing;
+        }
+    }
+
+    return minis;
+}
+
 // Gives `mini` the library of the stream file `file`, after its other libraries, unless it has it already. `files`
 // keeps the library of each file that has one, as an index into `libraries`, and `make` makes the library of a file
 // that has none yet. Called for each file of a mini in the order of play, it gives every file one library, and each

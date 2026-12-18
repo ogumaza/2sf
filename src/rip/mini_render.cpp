@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -208,6 +210,34 @@ void PrintRenderReport(const std::string& label, const RenderReport& report)
     {
         std::fprintf(xsflib::cli::Progress(), "%s: %s\n", label.c_str(), note.c_str());
     }
+}
+
+std::optional<xsflib::rip::Timing> MeasuredTiming(std::vector<uint8_t> image, double start_ms, const std::string& label,
+                                                  const std::function<xsflib::rip::Timing()>& measure)
+{
+    xsflib::rip::Timing timing;
+    try
+    {
+        timing = measure();
+    }
+    catch (const std::exception& e)
+    {
+        std::fprintf(stderr, "warning: %s: %s\n", label.c_str(), e.what());
+        return std::nullopt;
+    }
+
+    // TimeFromPlayer's errors start with the label.
+    try
+    {
+        PrintRenderReport(label, TimeFromPlayer(std::move(image), start_ms, label, timing));
+    }
+    catch (const std::exception& e)
+    {
+        std::fprintf(stderr, "warning: %s\n", e.what());
+        return std::nullopt;
+    }
+
+    return timing;
 }
 
 } // namespace twosf::rip

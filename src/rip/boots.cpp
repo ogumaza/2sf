@@ -73,7 +73,7 @@ void AddCardPages(FileRanges& ranges, const ntr::RomFile& file, uint32_t first, 
 std::map<uint32_t, std::vector<uint8_t>> KeptFiles(const ntr::Rom& rom, const std::set<uint32_t>& whole,
                                                    const std::map<uint32_t, FileRanges>& partial)
 {
-    std::map<uint32_t, std::vector<uint8_t>> files = WholeFiles(rom, whole);
+    std::map<uint32_t, std::vector<uint8_t>> files = ntr::WholeFiles(rom, whole);
     for (const auto& [id, ranges] : partial)
     {
         files[id] = xsflib::KeptBytes(rom.FileData(id), ranges);
@@ -150,45 +150,6 @@ std::vector<std::pair<uint32_t, uint32_t>> KeptRanges(const ntr::Rom& rom,
 std::string ReadOutsideSetError(uint32_t address)
 {
     return "the game reads " + xsflib::Hex(address, 8, true) + ", outside the files that the set keeps";
-}
-
-std::set<uint32_t> EveryFile(const ntr::Rom& rom)
-{
-    std::set<uint32_t> ids;
-    for (const ntr::RomFile& file : rom.Files())
-    {
-        ids.insert(file.id);
-    }
-
-    return ids;
-}
-
-std::map<uint32_t, std::vector<uint8_t>> WholeFiles(const ntr::Rom& rom, const std::set<uint32_t>& ids)
-{
-    std::map<uint32_t, std::vector<uint8_t>> files;
-    for (const uint32_t id : ids)
-    {
-        const std::span<const uint8_t> data = rom.FileData(id);
-        files[id].assign(data.begin(), data.end());
-    }
-
-    return files;
-}
-
-std::vector<uint8_t> PatchedImage(const ntr::Rom& rom, std::span<const GamePatch> patches)
-{
-    if (patches.empty())
-    {
-        return {rom.Image().begin(), rom.Image().end()};
-    }
-
-    ntr::CompactParts parts{.arm9 = ntr::UncompressedArm9(rom), .files = WholeFiles(rom, EveryFile(rom))};
-    for (const GamePatch& patch : patches)
-    {
-        ApplyPatch(parts.arm9, rom.Header().arm9.ram_address, patch);
-    }
-
-    return ntr::WriteCompactImage(rom, parts);
 }
 
 std::string BootName(const ntr::BackupMemory& backup)

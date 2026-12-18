@@ -169,17 +169,11 @@ std::size_t RunMinis(const ntr::Rom& rom, const rip::KrawallProfile& profile, co
             return false;
         }
 
-        try
+        const auto measure = [&]
         {
-            const krawall::NtrImage piece = krawall::BuildNtrImage(rom, profile.row, rom.FileData(job.file.id), layout);
-            xsflib::rip::Timing timing = MeasureJob(piece);
-            rip::PrintRenderReport(job.label, rip::TimeFromPlayer(std::move(image), start_ms, job.label, timing));
-            job.timing = timing;
-        }
-        catch (const std::exception& e)
-        {
-            std::fprintf(stderr, "warning: %s: %s\n", job.label.c_str(), e.what());
-        }
+            return MeasureJob(krawall::BuildNtrImage(rom, profile.row, rom.FileData(job.file.id), layout));
+        };
+        job.timing = rip::MeasuredTiming(std::move(image), start_ms, job.label, measure);
 
         return true;
     };
@@ -201,27 +195,15 @@ int RipKrawall(const std::string& input, const ntr::Rom& rom, const xsflib::cli:
     const std::vector<krawall::NtrMusicFile> files = krawall::FindNtrMusicFiles(rom);
     std::fprintf(xsflib::cli::Progress(), "%s: %s version %d, Krawall, %zu music files\n", input.c_str(),
                  rip::LibraryBase(profile->game.game_code).c_str(), profile->row.version, files.size());
-    if (o.list)
-    {
-        for (const krawall::NtrMusicFile& file : files)
-        {
-            std::printf("%s\n", file.name.c_str());
-        }
 
-        std::fflush(stdout);
-        return 0;
-    }
-
-    if (effects && !o.bgm)
+    std::vector<Job> jobs;
+    const auto music_jobs = [&](const xsflib::cli::RipOptions& options)
     {
-        std::fprintf(stderr,
-                     "warning: --effects adds nothing: this game's sound effects are waves that no sequence plays\n");
-    }
-
-    std::vector<Job> jobs = MusicJobs(files, o);
-    if (jobs.empty())
+        return MusicJobs(files, options);
+    };
+    if (const std::optional<int> exit_code = StartJobs(input, o, effects, "music file", music_jobs, jobs))
     {
-        return Refuse(input, "no music file to rip");
+        return *exit_code;
     }
 
     // The library plays the first music file. The game and the library boot on each backup memory.
@@ -242,19 +224,12 @@ int RipKrawall(const std::string& input, const ntr::Rom& rom, const xsflib::cli:
         return RefuseGame(input, FailedMinis(failed, jobs.size(), "start", "piece"));
     }
 
-    std::vector<MiniSpec> minis;
-    for (const Job& job : jobs)
+    const auto block_of = [&](const Job& job)
     {
-        MiniSpec& mini = minis.emplace_back();
-        mini.title = job.label;
-        mini.block = rip::KrawallMiniBlock(library->set, job.file.file_name);
-        if (o.lengths)
-        {
-            mini.timing = job.timing;
-        }
-    }
+        return rip::KrawallMiniBlock(library->set, job.file.file_name);
+    };
 
-    return WriteSet(input, rom, library->set.image, {.minis = std::move(minis)}, o, names);
+    return WriteSet(input, rom, library->set.image, {.minis = MinisOf(jobs, o.lengths, block_of)}, o, names);
 }
 
 } // namespace twosf::tools

@@ -23,6 +23,7 @@
 #include "ntdlib/inis/known_bugs.h"
 #include "ntdlib/ntr/archive_player.h"
 #include "ntdlib/ntr/code.h"
+#include "ntdlib/ntr/compact_image.h"
 #include "ntdlib/ntr/game_profiles.h"
 #include "ntdlib/ntr/length_model.h"
 #include "ntdlib/ntr/rom.h"
@@ -827,7 +828,8 @@ void TestStreamTimerFix()
     const auto set_of = [&](const std::vector<uint8_t>& set_image, xsflib::KnownBugs bugs)
     {
         const ntdlib::ntr::Rom rom = ntdlib::ntr::Rom::Parse(set_image);
-        return twosf::rip::MakeSdatSet(rom, code, stub, twosf::rip::WholeFiles(rom, twosf::rip::EveryFile(rom)), bugs);
+        return twosf::rip::MakeSdatSet(rom, code, stub, ntdlib::ntr::WholeFiles(rom, ntdlib::ntr::EveryFile(rom)),
+                                       bugs);
     };
     const auto words_of = [&](const twosf::rip::SdatSet& set)
     {
